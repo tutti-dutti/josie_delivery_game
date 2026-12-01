@@ -20,6 +20,7 @@ app.innerHTML = `
   <section id="menu">
     <div class="screen">
       <h1>Delivery!</h1>
+      <p class="credit">Made by Josie Nguyen</p>
       <p class="lede">Pick a mode and earn GoGoBucks.</p>
       <p class="wallet" id="wallet"></p>
       <div class="jobs">
@@ -411,8 +412,9 @@ function renderHud(state: HudState) {
   mphEl.textContent = state.walking ? "Walk" : String(state.mph);
   unitEl.textContent = state.walking ? "" : "mph";
   surfaceEl.textContent = state.surface;
-  hopBtn.hidden = state.walking ? !state.canGetInCar : !state.canGetOut;
-  hopBtn.textContent = state.walking ? "Get in" : "Get out";
+  hopBtn.hidden = state.canLeaveLine ? false : state.walking ? !state.canGetInCar : !state.canGetOut;
+  hopBtn.textContent = state.canLeaveLine || !state.walking ? "Get out" : "Get in";
+  hopBtn.style.display = state.canLeaveLine ? "inline-block" : "";
   sitBtn.hidden = !state.canSit && !state.sitting;
   sitBtn.textContent = state.sitting ? "Stand up" : "Sit";
   backCarBtn.hidden = !state.canReturnToCar;

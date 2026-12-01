@@ -697,6 +697,62 @@ function addSign(scene: THREE.Scene, text: string, x: number, z: number, bg: str
   scene.add(post, frame, face, back);
 }
 
+let wheelTimerShown = -1;
+let wheelTimerPaint: ((seconds: number) => void) | null = null;
+
+function addWheelTimer(scene: THREE.Scene, x: number, z: number) {
+  const postMat = new THREE.MeshStandardMaterial({ color: 0xc4884a, roughness: 0.7 });
+  const height = 2.05;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, height, 8), postMat);
+  post.position.set(x, height / 2, z);
+  post.castShadow = true;
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = 200;
+  const ctx = canvas.getContext("2d");
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const boardMat = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.6 });
+  const boardY = height + 0.12;
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.72), boardMat);
+  face.position.set(x, boardY, z + 0.05);
+  const back = face.clone();
+  back.position.z = z - 0.05;
+  back.rotation.y = Math.PI;
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(2.28, 0.8, 0.06), postMat);
+  frame.position.set(x, boardY, z);
+  scene.add(post, frame, face, back);
+  wheelTimerPaint = (seconds) => {
+    if (!ctx) return;
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    const clock = `${mins}:${secs.toString().padStart(2, "0")}`;
+    ctx.fillStyle = "#ffd0ea";
+    ctx.fillRect(0, 0, 640, 200);
+    ctx.strokeStyle = "#1c2430";
+    ctx.lineWidth = 18;
+    ctx.strokeRect(10, 10, 620, 180);
+    ctx.fillStyle = "#1c2430";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "800 42px Nunito, Trebuchet MS, sans-serif";
+    ctx.fillText("Ride", 320, 62);
+    ctx.font = "800 92px Nunito, Trebuchet MS, sans-serif";
+    ctx.fillText(clock, 320, 128);
+    texture.needsUpdate = true;
+  };
+  wheelTimerPaint(WHEEL_SPIN);
+}
+
+function paintWheelTimer() {
+  const loading = WHEEL_CARS * WHEEL_HOLD + (WHEEL_CARS - 1) * WHEEL_MOVE;
+  const t = wheelClock % (loading + WHEEL_SPIN);
+  const left = t >= loading ? Math.ceil(WHEEL_SPIN - (t - loading)) : WHEEL_SPIN;
+  if (left === wheelTimerShown) return;
+  wheelTimerShown = left;
+  wheelTimerPaint?.(left);
+}
+
 function hash(n: number) {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return x - Math.floor(x);
@@ -1719,7 +1775,7 @@ function seedDiners(scene: THREE.Scene) {
   for (const seats of groups.values()) {
     seats.forEach((seat, index) => {
       const packed = seat.venue === "fairbites";
-      if (seat.saved || (packed ? index % 4 === 3 : index % 2 === 1)) return;
+      if (seat.venue === "fair-zoom" || seat.venue === "fair-coaster" || seat.saved || (packed ? index % 4 === 3 : index % 2 === 1)) return;
       const mesh = makePerson(shirts[n % shirts.length] ?? 0x4c8dff);
       setHair(mesh, hairs[n % hairs.length] ?? "short");
       poseSitting(mesh, true);
@@ -2963,23 +3019,995 @@ function addStreetPeople(scene: THREE.Scene, colliders: Collider[]) {
 const WHEEL_X = 120;
 const WHEEL_Z = 200;
 const WHEEL_R = 48;
-const WHEEL_AXLE = WHEEL_R + 2.4;
+const WHEEL_AXLE = WHEEL_R + 3;
 const wheelGondolas: THREE.Group[] = [];
 const wheelSeats: CafeSeat[] = [];
-let wheelAngle = 0.4;
+const WHEEL_SIT = { x: 0, y: -1.82, z: -0.22 };
+
+function mountInCar(mesh: THREE.Object3D, car: number) {
+  const gondola = wheelGondolas[car];
+  if (!gondola) return;
+  if (mesh.parent !== gondola) gondola.add(mesh);
+  mesh.position.set(WHEEL_SIT.x, WHEEL_SIT.y, WHEEL_SIT.z);
+  mesh.rotation.set(0, 0, 0);
+  if (mesh instanceof THREE.Group) poseSitting(mesh, true);
+}
+
+function unmountFromCar(mesh: THREE.Object3D) {
+  const parent = mesh.parent;
+  if (!parent || !wheelGondolas.includes(parent as THREE.Group)) return;
+  const scene = parent.parent;
+  if (!scene) return;
+  scene.add(mesh);
+}
+
+export function mountWheelRider(seat: CafeSeat, mesh: THREE.Object3D) {
+  const car = wheelSeats.indexOf(seat);
+  if (car < 0) return;
+  mountInCar(mesh, car);
+}
+
+export function unmountWheelRider(mesh: THREE.Object3D) {
+  unmountFromCar(mesh);
+}
+
+const COMET_SIT = { x: 0, y: 0.62, z: -0.12 };
+
+export function mountCometRider(seat: CafeSeat, mesh: THREE.Object3D) {
+  const ride = fairCoasters.find((item) => item.cars.some((car) => car.seat === seat));
+  const car = ride?.cars.find((item) => item.seat === seat);
+  if (!car) return;
+  car.mesh.add(mesh);
+  mesh.position.set(COMET_SIT.x, COMET_SIT.y, COMET_SIT.z);
+  mesh.rotation.set(0, 0, 0);
+  if (mesh instanceof THREE.Group) poseSitting(mesh, true);
+}
+
+export function unmountCometRider(mesh: THREE.Object3D) {
+  const parent = mesh.parent;
+  if (!parent) return;
+  const ride = fairCoasters.find((item) => item.cars.some((car) => car.mesh === parent));
+  if (!ride) return;
+  const scene = parent.parent;
+  if (!scene) return;
+  scene.add(mesh);
+}
+const WHEEL_CARS = 16;
+const WHEEL_SPIN = 60;
+const WHEEL_HOLD = 5;
+const WHEEL_MOVE = 6;
+const WHEEL_RAMP = 5;
+let wheelClock = 0;
+let wheelFrame: THREE.Group | null = null;
 const fairCoasters: {
-  path: { x: number; y: number; z: number }[];
-  car: THREE.Group;
-  seat: CafeSeat;
+  path: { x: number; y: number; z: number; ux?: number; uy?: number; uz?: number }[];
+  cars: { mesh: THREE.Group; seat: CafeSeat; lag: number }[];
   u: number;
   going: boolean;
   latched: boolean;
 }[] = [];
 const fairCups: { mesh: THREE.Group; seat: CafeSeat }[] = [];
 let cupAngle = 0;
+type SwingChair = { pivot: THREE.Group; chain: THREE.Group; seatMesh: THREE.Group; seat: CafeSeat };
+const swingChairs: SwingChair[] = [];
+let chairAngle = 0;
+let chairSwing = 1.08;
+let chairClock = 8;
+const SPIN_X = 150;
+const SPIN_Z = 216;
+const CHAIR_X = 138;
+const CHAIR_Z = 262;
+const CHAIR_HUB = 14;
+const CHAIR_RIM = 5.2;
+const CHAIR_CHAIN = 10;
+const CHAIR_HANG = 0.12;
+const CHAIR_FLY = 1.08;
+let zoomRoll = 0;
+const cometSeat = new THREE.Vector3();
+const trackForward = new THREE.Vector3();
+const trackUp = new THREE.Vector3();
+const trackRight = new THREE.Vector3();
+const trackBasis = new THREE.Matrix4();
+
+function rideDelta(t: number) {
+  const span = WHEEL_SPIN - WHEEL_RAMP;
+  const v = (Math.PI * 2) / span;
+  if (t <= WHEEL_RAMP) return (v * t * t) / (2 * WHEEL_RAMP);
+  if (t >= WHEEL_SPIN - WHEEL_RAMP) {
+    const s = t - (WHEEL_SPIN - WHEEL_RAMP);
+    return (v * WHEEL_RAMP) / 2 + v * (WHEEL_SPIN - 2 * WHEEL_RAMP) + v * s - (v * s * s) / (2 * WHEEL_RAMP);
+  }
+  return (v * WHEEL_RAMP) / 2 + v * (t - WHEEL_RAMP);
+}
+
+function wheelMotion() {
+  const step = (Math.PI * 2) / WHEEL_CARS;
+  const loading = WHEEL_CARS * WHEEL_HOLD + (WHEEL_CARS - 1) * WHEEL_MOVE;
+  const cycle = loading + WHEEL_SPIN;
+  const lap = Math.floor(wheelClock / cycle);
+  const t = wheelClock - lap * cycle;
+  const loadAdvance = (WHEEL_CARS - 1) * step;
+  const origin = Math.PI + lap * (loadAdvance + Math.PI * 2);
+  if (t >= loading) {
+    return { angle: origin + loadAdvance + rideDelta(t - loading), phase: "ride" as const };
+  }
+  let left = t;
+  let angle = origin;
+  for (let car = 0; car < WHEEL_CARS; car += 1) {
+    if (left < WHEEL_HOLD) return { angle, phase: "hold" as const };
+    left -= WHEEL_HOLD;
+    if (car === WHEEL_CARS - 1) return { angle, phase: "hold" as const };
+    if (left < WHEEL_MOVE) {
+      const u = left / WHEEL_MOVE;
+      const eased = u * u * (3 - 2 * u);
+      return { angle: angle + eased * step, phase: "moving" as const };
+    }
+    left -= WHEEL_MOVE;
+    angle += step;
+  }
+  return { angle, phase: "hold" as const };
+}
+
+const WHEEL_IN_Z = WHEEL_Z - 3.6;
+const WHEEL_OUT_Z = WHEEL_Z + 3.6;
+
+export function wheelExitSpot() {
+  return { x: WHEEL_X, z: WHEEL_OUT_Z, heading: 0 };
+}
+
+function bottomCar(angle: number) {
+  const step = (Math.PI * 2) / WHEEL_CARS;
+  let best = 0;
+  let bestD = Infinity;
+  for (let i = 0; i < WHEEL_CARS; i += 1) {
+    const theta = angle + i * step;
+    const d = Math.abs(Math.atan2(Math.sin(theta - Math.PI), Math.cos(theta - Math.PI)));
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+export function wheelPadSeat(x: number, z: number): CafeSeat | "ride" | "moving" | "yours" | null {
+  if (Math.abs(x - WHEEL_X) > 2.1 || Math.abs(z - WHEEL_IN_Z) > 1.4) return null;
+  const motion = wheelMotion();
+  if (motion.phase !== "hold") return motion.phase;
+  return "yours";
+}
+
+type WheelGuest = {
+  mesh: THREE.Group;
+  car: number;
+  mode: "ride" | "off";
+  dueOff: boolean;
+  x: number;
+  z: number;
+  goalX: number;
+  goalZ: number;
+};
+
+type WheelWaiter = { mesh: THREE.Group; slot: number; z: number };
+
+const wheelGuests: WheelGuest[] = [];
+const wheelWaiters: WheelWaiter[] = [];
+let wheelWorker: THREE.Object3D | null = null;
+let wheelStopCar = -1;
+let wheelBoardAt = Infinity;
+let wheelBoarded = false;
+let wheelWasRide = false;
+let wheelExitCar = -1;
+const wheelDue = new Set<number>();
+
+const WHEEL_TRIPS = [
+  { x: 96, z: 176 },
+  { x: 130, z: 168 },
+  { x: 150, z: 174 },
+  { x: 86, z: 188 },
+  { x: 120, z: 172 },
+];
+
+export function takeWheelExitCar() {
+  const car = wheelExitCar;
+  wheelExitCar = -1;
+  return car;
+}
+
+export function wheelSeatIndex(seat: CafeSeat) {
+  return wheelSeats.indexOf(seat);
+}
+
+function sendGuestOff(guest: WheelGuest, n: number) {
+  const trip = WHEEL_TRIPS[n % WHEEL_TRIPS.length] ?? WHEEL_TRIPS[0]!;
+  guest.mode = "off";
+  guest.x = WHEEL_X + ((n % 5) - 2) * 0.55;
+  guest.z = WHEEL_OUT_Z;
+  guest.goalX = trip.x;
+  guest.goalZ = trip.z;
+  unmountFromCar(guest.mesh);
+  poseSitting(guest.mesh, false);
+  guest.mesh.position.set(guest.x, 0, guest.z);
+  guest.mesh.rotation.set(0, 0, 0);
+}
+
+const wheelPlayers: { who: 1 | 2; slot: number }[] = [];
+
+function wheelLineMax() {
+  let max = -1;
+  for (const person of wheelWaiters) max = Math.max(max, person.slot);
+  for (const player of wheelPlayers) max = Math.max(max, player.slot);
+  return max;
+}
+
+export function playerInLine(who: 1 | 2) {
+  if (wheelPlayers.some((player) => player.who === who)) return true;
+  if (zoomPlayers.some((player) => player.who === who)) return true;
+  if (cometPlayers.some((player) => player.who === who)) return true;
+  return fairQueues.some((queue) => queue.players.some((player) => player.who === who));
+}
+
+export function stepOutOfLine(who: 1 | 2) {
+  for (const queue of fairQueues) {
+    const mine = queue.players.find((player) => player.who === who);
+    if (!mine) continue;
+    const spot = lineSpot(queue, mine.slot);
+    dropFoodPlayer(queue, who);
+    return { x: spot.x - 3.4, z: spot.z, heading: -Math.PI / 2 };
+  }
+  const waiting = wheelPlayers.find((player) => player.who === who);
+  if (waiting) {
+    const z = waiting.slot === 0 ? WHEEL_IN_Z : wheelLineZ(waiting.slot);
+    dropWheelPlayer(who);
+    return { x: WHEEL_X - 3.6, z, heading: -Math.PI / 2 };
+  }
+  const zooming = zoomPlayers.find((player) => player.who === who);
+  if (zooming) {
+    const z = zooming.slot === 0 ? ZOOM_IN_Z : zoomLineZ(zooming.slot);
+    dropZoomPlayer(who);
+    return { x: ZOOM_X - 3.6, z, heading: -Math.PI / 2 };
+  }
+  const riding = cometPlayers.find((player) => player.who === who);
+  if (!riding) return null;
+  const z = riding.slot === 0 ? COMET_IN_Z : cometLineZ(riding.slot);
+  dropCometPlayer(who);
+  return { x: COMET_X - 3.6, z, heading: -Math.PI / 2 };
+}
+
+function dropWheelPlayer(who: 1 | 2) {
+  const mine = wheelPlayers.find((player) => player.who === who);
+  if (!mine) return;
+  for (let i = wheelPlayers.length - 1; i >= 0; i -= 1) {
+    if (wheelPlayers[i]?.who === who) wheelPlayers.splice(i, 1);
+  }
+  for (const person of wheelWaiters) if (person.slot > mine.slot) person.slot -= 1;
+  for (const player of wheelPlayers) if (player.slot > mine.slot) player.slot -= 1;
+}
+
+function wheelLineZ(slot: number) {
+  return WHEEL_IN_Z - 2.2 - slot * 1.05;
+}
+
+export function approachWheelLine(who: 1 | 2, x: number, z: number, active: boolean): { x: number; z: number; note?: string; board?: boolean } | null {
+  if (!active) {
+    dropWheelPlayer(who);
+    return null;
+  }
+  const mine = wheelPlayers.find((player) => player.who === who);
+  const last = wheelLineMax();
+  const backZ = wheelLineZ(Math.max(0, last));
+  const onPad = Math.abs(x - WHEEL_X) < 2.2 && Math.abs(z - WHEEL_IN_Z) < 1.6;
+  if (!mine) {
+    const cutting = onPad || (Math.abs(x - WHEEL_X) < 1.6 && z > backZ + 0.55 && z < WHEEL_IN_Z + 1.2);
+    if (last >= 0 && cutting) {
+      const slot = wheelLineMax() + 1;
+      wheelPlayers.push({ who, slot });
+      return { x: WHEEL_X, z: wheelLineZ(slot), note: "The line starts at the back." };
+    }
+    if (Math.hypot(x - WHEEL_X, z - backZ) < 1.8 && z <= backZ + 0.4) {
+      const slot = last < 0 ? 0 : wheelLineMax() + 1;
+      wheelPlayers.push({ who, slot });
+      return { x: WHEEL_X, z: wheelLineZ(slot) };
+    }
+    return null;
+  }
+  if (Math.abs(x - WHEEL_X) > 2.8) {
+    dropWheelPlayer(who);
+    return null;
+  }
+  if (mine.slot === 0 && who !== 1) {
+    dropWheelPlayer(who);
+    return { x: WHEEL_X + 1.6, z: WHEEL_IN_Z };
+  }
+  if (mine.slot === 0) {
+    const motion = wheelMotion();
+    const car = bottomCar(motion.angle);
+    const seat = wheelSeats[car];
+    const taken = wheelGuests.some((guest) => guest.mode === "ride" && guest.car === car);
+    const open = motion.phase === "hold" && !!seat && seat.free && !taken;
+    if (open && who === 1) return { x: WHEEL_X, z: WHEEL_IN_Z, board: true };
+    return { x: WHEEL_X, z: WHEEL_IN_Z };
+  }
+  return { x: WHEEL_X, z: wheelLineZ(mine.slot) };
+}
+
+export function claimPlayerWheelSeat(who: 1 | 2) {
+  const motion = wheelMotion();
+  if (motion.phase !== "hold") return null;
+  const car = bottomCar(motion.angle);
+  const seat = wheelSeats[car];
+  if (!seat || !seat.free) return null;
+  if (wheelGuests.some((guest) => guest.mode === "ride" && guest.car === car)) return null;
+  dropWheelPlayer(who);
+  return seat;
+}
+
+function addWheelWaiter(scene: THREE.Scene, slot: number, shirt: number, hair: string) {
+  const mesh = makePerson(shirt);
+  setHair(mesh, hair);
+  const z = wheelLineZ(slot);
+  mesh.position.set(WHEEL_X, 0, z);
+  mesh.rotation.y = 0;
+  scene.add(mesh);
+  wheelWaiters.push({ mesh, slot, z });
+}
+
+function stepWheelCrowd(dt: number, motion: { angle: number; phase: "ride" | "hold" | "moving" }) {
+  if (wheelWasRide && motion.phase !== "ride") {
+    for (const guest of wheelGuests) {
+      if (guest.mode === "ride") guest.dueOff = true;
+    }
+    wheelSeats.forEach((seat, index) => {
+      if (!seat.free) wheelDue.add(index);
+    });
+  }
+  wheelWasRide = motion.phase === "ride";
+  const car = bottomCar(motion.angle);
+  if (motion.phase !== "hold") {
+    wheelStopCar = -1;
+    wheelBoarded = false;
+  } else if (wheelStopCar !== car) {
+    wheelStopCar = car;
+    wheelBoarded = false;
+    wheelBoardAt = wheelPlayers.some((player) => player.slot === 0) ? Infinity : wheelClock + 1.1;
+    let n = 0;
+    for (const guest of [...wheelGuests]) {
+      if (guest.mode === "ride" && guest.dueOff && guest.car === car) {
+        sendGuestOff(guest, n);
+        n += 1;
+      }
+    }
+    if (wheelDue.has(car)) {
+      wheelExitCar = car;
+      wheelDue.delete(car);
+    }
+  }
+  const heldSeat = wheelSeats[car];
+  const heldTaken = !heldSeat || !heldSeat.free || wheelGuests.some((guest) => guest.mode === "ride" && guest.car === car);
+  if (motion.phase === "hold" && !wheelBoarded && wheelClock >= wheelBoardAt && !wheelPlayers.some((player) => player.slot === 0) && !heldTaken) {
+    wheelBoarded = true;
+    const next = wheelWaiters.find((person) => person.slot === 0);
+    if (next) {
+      for (const other of wheelWaiters) {
+        if (other.slot > next.slot) other.slot -= 1;
+      }
+      for (const player of wheelPlayers) {
+        if (player.slot > next.slot) player.slot -= 1;
+      }
+      const index = wheelWaiters.indexOf(next);
+      if (index >= 0) wheelWaiters.splice(index, 1);
+      poseSitting(next.mesh, true);
+      wheelGuests.push({ mesh: next.mesh, car, mode: "ride", dueOff: false, x: WHEEL_X, z: 0, goalX: 0, goalZ: 0 });
+      const shirts = [0x4c8dff, 0xf2d34b, 0x49b36a, 0xe25b5b, 0xb07be0, 0xf48fb1, 0xff8a3d];
+      const hairs = ["short", "bun", "long", "spiky", "curly", "ponytail"];
+      const slot = wheelLineMax() + 1;
+      if (slot < 6 && next.mesh.parent) {
+        addWheelWaiter(
+          next.mesh.parent as THREE.Scene,
+          slot,
+          shirts[Math.floor(Math.random() * shirts.length)]!,
+          hairs[Math.floor(Math.random() * hairs.length)]!,
+        );
+      }
+    }
+  }
+  for (const person of wheelWaiters) {
+    const goal = wheelLineZ(person.slot);
+    const dz = goal - person.z;
+    if (Math.abs(dz) > 0.05) person.z += Math.sign(dz) * Math.min(Math.abs(dz), 1.4 * dt);
+    person.mesh.position.set(WHEEL_X, Math.abs(Math.sin(performance.now() * 0.004 + person.slot)) * 0.03, person.z);
+    person.mesh.rotation.y = 0;
+  }
+  for (const guest of [...wheelGuests]) {
+    if (guest.mode === "off") {
+      const dx = guest.goalX - guest.x;
+      const dz = guest.goalZ - guest.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.7) {
+        guest.mesh.parent?.remove(guest.mesh);
+        const index = wheelGuests.indexOf(guest);
+        if (index >= 0) wheelGuests.splice(index, 1);
+        continue;
+      }
+      const step = Math.min(dist, 1.7 * dt);
+      guest.x += (dx / dist) * step;
+      guest.z += (dz / dist) * step;
+      guest.mesh.position.set(guest.x, 0, guest.z);
+      guest.mesh.rotation.y = Math.atan2(dx, dz);
+      continue;
+    }
+    mountInCar(guest.mesh, guest.car);
+  }
+  const arm = wheelWorker?.getObjectByName("arm");
+  if (arm) arm.rotation.x = Math.sin(performance.now() * 0.003) * 0.35 - 0.2;
+}
+
+const ZOOM_X = 104;
+const ZOOM_IN_Z = 248;
+const ZOOM_OUT_Z = 256;
+const ZOOM_TRIPS = [
+  { x: 70, z: 190 },
+  { x: 160, z: 176 },
+  { x: 128, z: 168 },
+  { x: 86, z: 188 },
+];
+
+type ZoomGuest = {
+  mesh: THREE.Group;
+  car: number;
+  mode: "ride" | "off";
+  dueOff: boolean;
+  x: number;
+  z: number;
+  goalX: number;
+  goalZ: number;
+};
+
+type ZoomWaiter = { mesh: THREE.Group; slot: number; z: number };
+
+const zoomGuests: ZoomGuest[] = [];
+const zoomWaiters: ZoomWaiter[] = [];
+const zoomPlayers: { who: 1 | 2; slot: number }[] = [];
+let zoomWorker: THREE.Object3D | null = null;
+let zoomButton: THREE.MeshStandardMaterial | null = null;
+let zoomPhase: "load" | "ride" = "load";
+let zoomLaps = 0;
+let zoomClock = 0;
+let zoomBoardAt = 1.4;
+let zoomStartAt = Infinity;
+let zoomPress = 0;
+let zoomPlayerOff = false;
+
+function zoomRide() {
+  return fairCoasters.find((ride) => ride.cars[0]?.seat.venue === "fair-zoom") ?? null;
+}
+
+export function zoomRideOn() {
+  return zoomPhase === "ride";
+}
+
+export function zoomExitSpot() {
+  return { x: ZOOM_X, z: ZOOM_OUT_Z, heading: 0 };
+}
+
+export function takeZoomExit() {
+  if (!zoomPlayerOff) return false;
+  zoomPlayerOff = false;
+  return true;
+}
+
+function zoomLineZ(slot: number) {
+  return ZOOM_IN_Z - 2.2 - slot * 1.05;
+}
+
+function zoomLineMax() {
+  let max = -1;
+  for (const person of zoomWaiters) max = Math.max(max, person.slot);
+  for (const player of zoomPlayers) max = Math.max(max, player.slot);
+  return max;
+}
+
+function dropZoomPlayer(who: 1 | 2) {
+  const mine = zoomPlayers.find((player) => player.who === who);
+  if (!mine) return;
+  for (let i = zoomPlayers.length - 1; i >= 0; i -= 1) {
+    if (zoomPlayers[i]?.who === who) zoomPlayers.splice(i, 1);
+  }
+  for (const person of zoomWaiters) if (person.slot > mine.slot) person.slot -= 1;
+  for (const player of zoomPlayers) if (player.slot > mine.slot) player.slot -= 1;
+}
+
+function zoomCarOpen(ride: (typeof fairCoasters)[number]) {
+  return ride.cars.findIndex((car, index) => car.seat.free && !zoomGuests.some((guest) => guest.mode === "ride" && guest.car === index));
+}
+
+function sendZoomOff(guest: ZoomGuest, n: number) {
+  const trip = ZOOM_TRIPS[n % ZOOM_TRIPS.length] ?? ZOOM_TRIPS[0]!;
+  const ride = zoomRide();
+  const seat = ride?.cars[guest.car]?.seat;
+  if (seat) seat.free = true;
+  guest.mode = "off";
+  guest.dueOff = false;
+  guest.x = ZOOM_X + ((n % 4) - 1.5) * 0.45;
+  guest.z = ZOOM_OUT_Z;
+  guest.goalX = trip.x;
+  guest.goalZ = trip.z;
+  unmountCometRider(guest.mesh);
+  poseSitting(guest.mesh, false);
+  guest.mesh.position.set(guest.x, 0, guest.z);
+  guest.mesh.rotation.set(0, 0, 0);
+}
+
+function boardZoomWaiter(car: number) {
+  const ride = zoomRide();
+  const next = zoomWaiters.find((person) => person.slot === 0);
+  const meshCar = ride?.cars[car];
+  if (!ride || !next || !meshCar) return;
+  for (const other of zoomWaiters) if (other.slot > next.slot) other.slot -= 1;
+  for (const player of zoomPlayers) if (player.slot > next.slot) player.slot -= 1;
+  const index = zoomWaiters.indexOf(next);
+  if (index >= 0) zoomWaiters.splice(index, 1);
+  meshCar.seat.free = false;
+  poseSitting(next.mesh, true);
+  zoomGuests.push({ mesh: next.mesh, car, mode: "ride", dueOff: false, x: ZOOM_X, z: 0, goalX: 0, goalZ: 0 });
+  const shirts = [0x4c8dff, 0xf2d34b, 0x49b36a, 0xe25b5b, 0xb07be0, 0xf48fb1, 0xff8a3d];
+  const hairs = ["short", "bun", "long", "spiky", "curly", "ponytail"];
+  const slot = zoomLineMax() + 1;
+  if (slot < 6 && next.mesh.parent) {
+    addZoomWaiter(
+      next.mesh.parent as THREE.Scene,
+      slot,
+      shirts[Math.floor(Math.random() * shirts.length)]!,
+      hairs[Math.floor(Math.random() * hairs.length)]!,
+    );
+  }
+}
+
+export function approachZoomLine(who: 1 | 2, x: number, z: number, active: boolean): { x: number; z: number; note?: string; board?: boolean } | null {
+  if (!active) {
+    dropZoomPlayer(who);
+    return null;
+  }
+  const mine = zoomPlayers.find((player) => player.who === who);
+  const last = zoomLineMax();
+  const backZ = zoomLineZ(Math.max(0, last));
+  const onPad = Math.abs(x - ZOOM_X) < 2.2 && Math.abs(z - ZOOM_IN_Z) < 1.6;
+  if (!mine) {
+    const cutting = onPad || (Math.abs(x - ZOOM_X) < 1.6 && z > backZ + 0.55 && z < ZOOM_IN_Z + 1.2);
+    if (last >= 0 && cutting) {
+      const slot = zoomLineMax() + 1;
+      zoomPlayers.push({ who, slot });
+      return { x: ZOOM_X, z: zoomLineZ(slot), note: "The line starts at the back." };
+    }
+    if (Math.hypot(x - ZOOM_X, z - backZ) < 1.8 && z <= backZ + 0.4) {
+      const slot = last < 0 ? 0 : zoomLineMax() + 1;
+      zoomPlayers.push({ who, slot });
+      return { x: ZOOM_X, z: zoomLineZ(slot) };
+    }
+    return null;
+  }
+  if (Math.abs(x - ZOOM_X) > 2.8) {
+    dropZoomPlayer(who);
+    return null;
+  }
+  if (mine.slot === 0 && who !== 1) {
+    dropZoomPlayer(who);
+    return { x: ZOOM_X + 1.6, z: ZOOM_IN_Z };
+  }
+  if (mine.slot === 0) {
+    const ride = zoomRide();
+    const open = zoomPhase === "load" && !zoomPlayerOff && !!ride && zoomCarOpen(ride) >= 0 && !zoomGuests.some((guest) => guest.mode === "ride" && guest.dueOff);
+    if (open && who === 1) return { x: ZOOM_X, z: ZOOM_IN_Z, board: true };
+    return { x: ZOOM_X, z: ZOOM_IN_Z };
+  }
+  return { x: ZOOM_X, z: zoomLineZ(mine.slot) };
+}
+
+export function claimPlayerZoomSeat(who: 1 | 2) {
+  if (zoomPhase !== "load" || zoomPlayerOff) return null;
+  if (zoomGuests.some((guest) => guest.mode === "ride" && guest.dueOff)) return null;
+  const ride = zoomRide();
+  if (!ride) return null;
+  const car = zoomCarOpen(ride);
+  if (car < 0) return null;
+  dropZoomPlayer(who);
+  return ride.cars[car]?.seat ?? null;
+}
+
+function addZoomWaiter(scene: THREE.Scene, slot: number, shirt: number, hair: string) {
+  const mesh = makePerson(shirt);
+  setHair(mesh, hair);
+  const z = zoomLineZ(slot);
+  mesh.position.set(ZOOM_X, 0, z);
+  mesh.rotation.y = 0;
+  scene.add(mesh);
+  zoomWaiters.push({ mesh, slot, z });
+}
+
+function finishZoomRide() {
+  const ride = zoomRide();
+  if (!ride) return;
+  ride.u = 0;
+  ride.going = false;
+  zoomPhase = "load";
+  zoomLaps = 0;
+  zoomPress = 0.9;
+  zoomStartAt = Infinity;
+  zoomBoardAt = zoomClock + 1.6;
+  for (const guest of zoomGuests) {
+    if (guest.mode === "ride") guest.dueOff = true;
+  }
+  if (ride.cars.some((car, index) => !car.seat.free && !zoomGuests.some((guest) => guest.mode === "ride" && guest.car === index))) {
+    zoomPlayerOff = true;
+  }
+}
+
+function stepZoomCrowd(dt: number) {
+  zoomClock += dt;
+  zoomPress = Math.max(0, zoomPress - dt);
+  const ride = zoomRide();
+  if (ride && zoomPhase === "load") {
+    let n = 0;
+    for (const guest of [...zoomGuests]) {
+      if (guest.mode === "ride" && guest.dueOff) {
+        sendZoomOff(guest, n);
+        n += 1;
+      }
+    }
+    const unloading = zoomPlayerOff || zoomGuests.some((guest) => guest.mode === "ride" && guest.dueOff);
+    const playerAtFront = zoomPlayers.some((player) => player.slot === 0);
+    if (!unloading) {
+      const open = zoomCarOpen(ride);
+      if (!playerAtFront && open >= 0 && zoomClock >= zoomBoardAt && zoomWaiters.some((person) => person.slot === 0)) {
+        boardZoomWaiter(open);
+        zoomBoardAt = zoomClock + 1.1;
+        zoomStartAt = Infinity;
+      }
+      const filled = ride.cars.filter((car) => !car.seat.free).length;
+      const waiting = zoomWaiters.length + zoomPlayers.length;
+      const stillOpen = zoomCarOpen(ride) >= 0;
+      const ready = filled > 0 && !playerAtFront && (!stillOpen || waiting === 0);
+      if (!ready) zoomStartAt = Infinity;
+      else if (zoomStartAt === Infinity) {
+        zoomStartAt = zoomClock + 1;
+        zoomPress = 1;
+      } else if (zoomClock >= zoomStartAt) {
+        zoomPhase = "ride";
+        zoomLaps = 0;
+        zoomPress = 0.45;
+        zoomStartAt = Infinity;
+      }
+    }
+  }
+  for (const person of zoomWaiters) {
+    const goal = zoomLineZ(person.slot);
+    const dz = goal - person.z;
+    if (Math.abs(dz) > 0.05) person.z += Math.sign(dz) * Math.min(Math.abs(dz), 1.4 * dt);
+    person.mesh.position.set(ZOOM_X, Math.abs(Math.sin(performance.now() * 0.004 + person.slot)) * 0.03, person.z);
+    person.mesh.rotation.y = 0;
+  }
+  for (const guest of [...zoomGuests]) {
+    if (guest.mode === "off") {
+      const dx = guest.goalX - guest.x;
+      const dz = guest.goalZ - guest.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.7) {
+        guest.mesh.parent?.remove(guest.mesh);
+        const index = zoomGuests.indexOf(guest);
+        if (index >= 0) zoomGuests.splice(index, 1);
+        continue;
+      }
+      const step = Math.min(dist, 1.7 * dt);
+      guest.x += (dx / dist) * step;
+      guest.z += (dz / dist) * step;
+      guest.mesh.position.set(guest.x, 0, guest.z);
+      guest.mesh.rotation.y = Math.atan2(dx, dz);
+      continue;
+    }
+    const car = ride?.cars[guest.car];
+    if (!car) continue;
+    if (guest.mesh.parent !== car.mesh) car.mesh.add(guest.mesh);
+    guest.mesh.position.set(COMET_SIT.x, COMET_SIT.y, COMET_SIT.z);
+    guest.mesh.rotation.set(0, 0, 0);
+    poseSitting(guest.mesh, true);
+  }
+  const arm = zoomWorker?.getObjectByName("arm");
+  if (arm) arm.rotation.x = zoomPress > 0 ? -1.15 : Math.sin(performance.now() * 0.003) * 0.25 - 0.15;
+  if (zoomButton) {
+    const on = zoomPhase === "ride";
+    const color = zoomPress > 0 ? 0xffe56a : on ? 0x3ddc84 : 0xff4a4a;
+    zoomButton.color.setHex(color);
+    zoomButton.emissive.setHex(color);
+    zoomButton.emissiveIntensity = zoomPress > 0 ? 1.1 : on ? 0.7 : 0.35;
+  }
+}
+
+const COMET_X = 236;
+const COMET_IN_Z = 192;
+const COMET_OUT_Z = 200;
+const COMET_TRIPS = [
+  { x: 108, z: 176 },
+  { x: 130, z: 168 },
+  { x: 96, z: 174 },
+  { x: 150, z: 172 },
+];
+
+type CometGuest = {
+  mesh: THREE.Group;
+  car: number;
+  mode: "ride" | "off";
+  dueOff: boolean;
+  x: number;
+  z: number;
+  goalX: number;
+  goalZ: number;
+};
+
+type CometWaiter = { mesh: THREE.Group; slot: number; z: number };
+
+const cometGuests: CometGuest[] = [];
+const cometWaiters: CometWaiter[] = [];
+const cometPlayers: { who: 1 | 2; slot: number }[] = [];
+let cometWorker: THREE.Object3D | null = null;
+let cometButton: THREE.MeshStandardMaterial | null = null;
+let cometPhase: "load" | "ride" = "load";
+let cometLaps = 0;
+let cometClock = 0;
+let cometBoardAt = 1.4;
+let cometStartAt = Infinity;
+let cometPress = 0;
+let cometPlayerOff = false;
+
+function cometRide() {
+  return fairCoasters.find((ride) => ride.cars[0]?.seat.venue === "fair-coaster") ?? null;
+}
+
+export function cometRideOn() {
+  return cometPhase === "ride";
+}
+
+export function cometExitSpot() {
+  return { x: COMET_X, z: COMET_OUT_Z, heading: 0 };
+}
+
+export function takeCometExit() {
+  if (!cometPlayerOff) return false;
+  cometPlayerOff = false;
+  return true;
+}
+
+function cometLineZ(slot: number) {
+  return COMET_IN_Z - 2.2 - slot * 1.05;
+}
+
+function cometLineMax() {
+  let max = -1;
+  for (const person of cometWaiters) max = Math.max(max, person.slot);
+  for (const player of cometPlayers) max = Math.max(max, player.slot);
+  return max;
+}
+
+function dropCometPlayer(who: 1 | 2) {
+  const mine = cometPlayers.find((player) => player.who === who);
+  if (!mine) return;
+  for (let i = cometPlayers.length - 1; i >= 0; i -= 1) {
+    if (cometPlayers[i]?.who === who) cometPlayers.splice(i, 1);
+  }
+  for (const person of cometWaiters) if (person.slot > mine.slot) person.slot -= 1;
+  for (const player of cometPlayers) if (player.slot > mine.slot) player.slot -= 1;
+}
+
+function cometCarOpen(ride: (typeof fairCoasters)[number]) {
+  return ride.cars.findIndex((car, index) => car.seat.free && !cometGuests.some((guest) => guest.mode === "ride" && guest.car === index));
+}
+
+function sendCometOff(guest: CometGuest, n: number) {
+  const trip = COMET_TRIPS[n % COMET_TRIPS.length] ?? COMET_TRIPS[0]!;
+  const ride = cometRide();
+  const seat = ride?.cars[guest.car]?.seat;
+  if (seat) seat.free = true;
+  guest.mode = "off";
+  guest.dueOff = false;
+  guest.x = COMET_X + ((n % 4) - 1.5) * 0.45;
+  guest.z = COMET_OUT_Z;
+  guest.goalX = trip.x;
+  guest.goalZ = trip.z;
+  unmountCometRider(guest.mesh);
+  poseSitting(guest.mesh, false);
+  guest.mesh.position.set(guest.x, 0, guest.z);
+  guest.mesh.rotation.set(0, 0, 0);
+}
+
+function boardCometWaiter(car: number) {
+  const ride = cometRide();
+  const next = cometWaiters.find((person) => person.slot === 0);
+  const meshCar = ride?.cars[car];
+  if (!ride || !next || !meshCar) return;
+  for (const other of cometWaiters) if (other.slot > next.slot) other.slot -= 1;
+  for (const player of cometPlayers) if (player.slot > next.slot) player.slot -= 1;
+  const index = cometWaiters.indexOf(next);
+  if (index >= 0) cometWaiters.splice(index, 1);
+  meshCar.seat.free = false;
+  poseSitting(next.mesh, true);
+  cometGuests.push({ mesh: next.mesh, car, mode: "ride", dueOff: false, x: COMET_X, z: 0, goalX: 0, goalZ: 0 });
+  const shirts = [0x4c8dff, 0xf2d34b, 0x49b36a, 0xe25b5b, 0xb07be0, 0xf48fb1, 0xff8a3d];
+  const hairs = ["short", "bun", "long", "spiky", "curly", "ponytail"];
+  const slot = cometLineMax() + 1;
+  if (slot < 6 && next.mesh.parent) {
+    addCometWaiter(
+      next.mesh.parent as THREE.Scene,
+      slot,
+      shirts[Math.floor(Math.random() * shirts.length)]!,
+      hairs[Math.floor(Math.random() * hairs.length)]!,
+    );
+  }
+}
+
+export function approachCometLine(who: 1 | 2, x: number, z: number, active: boolean): { x: number; z: number; note?: string; board?: boolean } | null {
+  if (!active) {
+    dropCometPlayer(who);
+    return null;
+  }
+  const mine = cometPlayers.find((player) => player.who === who);
+  const last = cometLineMax();
+  const backZ = cometLineZ(Math.max(0, last));
+  const onPad = Math.abs(x - COMET_X) < 2.2 && Math.abs(z - COMET_IN_Z) < 1.6;
+  if (!mine) {
+    const cutting = onPad || (Math.abs(x - COMET_X) < 1.6 && z > backZ + 0.55 && z < COMET_IN_Z + 1.2);
+    if (last >= 0 && cutting) {
+      const slot = cometLineMax() + 1;
+      cometPlayers.push({ who, slot });
+      return { x: COMET_X, z: cometLineZ(slot), note: "The line starts at the back." };
+    }
+    if (Math.hypot(x - COMET_X, z - backZ) < 1.8 && z <= backZ + 0.4) {
+      const slot = last < 0 ? 0 : cometLineMax() + 1;
+      cometPlayers.push({ who, slot });
+      return { x: COMET_X, z: cometLineZ(slot) };
+    }
+    return null;
+  }
+  if (Math.abs(x - COMET_X) > 2.8) {
+    dropCometPlayer(who);
+    return null;
+  }
+  if (mine.slot === 0 && who !== 1) {
+    dropCometPlayer(who);
+    return { x: COMET_X + 1.6, z: COMET_IN_Z };
+  }
+  if (mine.slot === 0) {
+    const ride = cometRide();
+    const open = cometPhase === "load" && !cometPlayerOff && !!ride && cometCarOpen(ride) >= 0 && !cometGuests.some((guest) => guest.mode === "ride" && guest.dueOff);
+    if (open && who === 1) return { x: COMET_X, z: COMET_IN_Z, board: true };
+    return { x: COMET_X, z: COMET_IN_Z };
+  }
+  return { x: COMET_X, z: cometLineZ(mine.slot) };
+}
+
+export function claimPlayerCometSeat(who: 1 | 2) {
+  if (cometPhase !== "load" || cometPlayerOff) return null;
+  if (cometGuests.some((guest) => guest.mode === "ride" && guest.dueOff)) return null;
+  const ride = cometRide();
+  if (!ride) return null;
+  const car = cometCarOpen(ride);
+  if (car < 0) return null;
+  dropCometPlayer(who);
+  return ride.cars[car]?.seat ?? null;
+}
+
+function addCometWaiter(scene: THREE.Scene, slot: number, shirt: number, hair: string) {
+  const mesh = makePerson(shirt);
+  setHair(mesh, hair);
+  const z = cometLineZ(slot);
+  mesh.position.set(COMET_X, 0, z);
+  mesh.rotation.y = 0;
+  scene.add(mesh);
+  cometWaiters.push({ mesh, slot, z });
+}
+
+function finishCometRide() {
+  const ride = cometRide();
+  if (!ride) return;
+  ride.u = 0;
+  ride.going = false;
+  cometPhase = "load";
+  cometLaps = 0;
+  cometPress = 0.9;
+  cometStartAt = Infinity;
+  cometBoardAt = cometClock + 1.6;
+  for (const guest of cometGuests) {
+    if (guest.mode === "ride") guest.dueOff = true;
+  }
+  if (ride.cars.some((car, index) => !car.seat.free && !cometGuests.some((guest) => guest.mode === "ride" && guest.car === index))) {
+    cometPlayerOff = true;
+  }
+}
+
+function stepCometCrowd(dt: number) {
+  cometClock += dt;
+  cometPress = Math.max(0, cometPress - dt);
+  const ride = cometRide();
+  if (ride && cometPhase === "load") {
+    let n = 0;
+    for (const guest of [...cometGuests]) {
+      if (guest.mode === "ride" && guest.dueOff) {
+        sendCometOff(guest, n);
+        n += 1;
+      }
+    }
+    const unloading = cometPlayerOff || cometGuests.some((guest) => guest.mode === "ride" && guest.dueOff);
+    const playerAtFront = cometPlayers.some((player) => player.slot === 0);
+    if (!unloading) {
+      const open = cometCarOpen(ride);
+      if (!playerAtFront && open >= 0 && cometClock >= cometBoardAt && cometWaiters.some((person) => person.slot === 0)) {
+        boardCometWaiter(open);
+        cometBoardAt = cometClock + 1.1;
+        cometStartAt = Infinity;
+      }
+      const filled = ride.cars.filter((car) => !car.seat.free).length;
+      const waiting = cometWaiters.length + cometPlayers.length;
+      const stillOpen = cometCarOpen(ride) >= 0;
+      const ready = filled > 0 && !playerAtFront && (!stillOpen || waiting === 0);
+      if (!ready) cometStartAt = Infinity;
+      else if (cometStartAt === Infinity) {
+        cometStartAt = cometClock + 1;
+        cometPress = 1;
+      } else if (cometClock >= cometStartAt) {
+        cometPhase = "ride";
+        cometLaps = 0;
+        cometPress = 0.45;
+        cometStartAt = Infinity;
+      }
+    }
+  }
+  for (const person of cometWaiters) {
+    const goal = cometLineZ(person.slot);
+    const dz = goal - person.z;
+    if (Math.abs(dz) > 0.05) person.z += Math.sign(dz) * Math.min(Math.abs(dz), 1.4 * dt);
+    person.mesh.position.set(COMET_X, Math.abs(Math.sin(performance.now() * 0.004 + person.slot)) * 0.03, person.z);
+    person.mesh.rotation.y = 0;
+  }
+  for (const guest of [...cometGuests]) {
+    if (guest.mode === "off") {
+      const dx = guest.goalX - guest.x;
+      const dz = guest.goalZ - guest.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.7) {
+        guest.mesh.parent?.remove(guest.mesh);
+        const index = cometGuests.indexOf(guest);
+        if (index >= 0) cometGuests.splice(index, 1);
+        continue;
+      }
+      const step = Math.min(dist, 1.7 * dt);
+      guest.x += (dx / dist) * step;
+      guest.z += (dz / dist) * step;
+      guest.mesh.position.set(guest.x, 0, guest.z);
+      guest.mesh.rotation.y = Math.atan2(dx, dz);
+      continue;
+    }
+    const car = ride?.cars[guest.car];
+    if (!car) continue;
+    if (guest.mesh.parent !== car.mesh) car.mesh.add(guest.mesh);
+    guest.mesh.position.set(COMET_SIT.x, COMET_SIT.y, COMET_SIT.z);
+    guest.mesh.rotation.set(0, 0, 0);
+    poseSitting(guest.mesh, true);
+  }
+  const arm = cometWorker?.getObjectByName("arm");
+  if (arm) arm.rotation.x = cometPress > 0 ? -1.15 : Math.sin(performance.now() * 0.003) * 0.25 - 0.15;
+  if (cometButton) {
+    const on = cometPhase === "ride";
+    const color = cometPress > 0 ? 0xffe56a : on ? 0x3ddc84 : 0xff4a4a;
+    cometButton.color.setHex(color);
+    cometButton.emissive.setHex(color);
+    cometButton.emissiveIntensity = cometPress > 0 ? 1.1 : on ? 0.7 : 0.35;
+  }
+}
 
 export function stepFair(dt: number, near: { x: number; z: number }[] = [], block: { x: number; z: number }[] = []) {
-  wheelAngle = (wheelAngle + dt * 0.26) % (Math.PI * 2);
+  wheelClock += dt;
+  paintWheelTimer();
+  const motion = wheelMotion();
+  if (wheelFrame) wheelFrame.rotation.x = motion.angle;
+  const wheelAngle = motion.angle;
   wheelGondolas.forEach((gondola, index) => {
     const theta = wheelAngle + (index * Math.PI * 2) / wheelGondolas.length;
     const y = WHEEL_AXLE + Math.cos(theta) * WHEEL_R;
@@ -2988,40 +4016,83 @@ export function stepFair(dt: number, near: { x: number; z: number }[] = [], bloc
     const seat = wheelSeats[index];
     if (!seat) return;
     seat.x = WHEEL_X;
-    seat.z = z - 0.35;
-    seat.y = y - 1.22;
+    seat.z = z + WHEEL_SIT.z;
+    seat.y = y + WHEEL_SIT.y;
   });
+  stepWheelCrowd(dt, motion);
   for (const ride of fairCoasters) {
-    const riding = !ride.seat.free;
-    if (!riding) {
-      ride.latched = false;
+    const zoom = ride.cars[0]?.seat.venue === "fair-zoom";
+    if (zoom) {
+      if (zoomPhase === "ride") {
+        ride.going = true;
+        ride.u += dt * 0.2;
+        if (ride.u >= 1) {
+          ride.u -= 1;
+          zoomLaps += 1;
+          if (zoomLaps >= 5) finishZoomRide();
+        }
+      } else {
+        ride.going = false;
+        ride.u = 0;
+        ride.latched = false;
+      }
+    } else if (cometPhase === "ride") {
+      ride.going = true;
+      ride.u += dt * 0.07;
+      if (ride.u >= 1) {
+        ride.u -= 1;
+        cometLaps += 1;
+        if (cometLaps >= 1) finishCometRide();
+      }
+    } else {
       ride.going = false;
       ride.u = 0;
-    } else if (!ride.latched) {
-      ride.going = true;
-      ride.latched = true;
+      ride.latched = false;
     }
-    if (ride.going) {
-      ride.u += dt * 0.11;
-      if (ride.u >= 1) {
-        ride.u = 0;
-        ride.going = false;
+    if (zoom) {
+      if (zoomPhase === "ride") zoomRoll += dt * 4;
+      else {
+        const upright = Math.round(zoomRoll / (Math.PI * 2)) * Math.PI * 2;
+        zoomRoll += (upright - zoomRoll) * Math.min(1, dt * 4);
       }
     }
-    const spot = pointAlong(ride.path, ride.u);
-    ride.car.position.set(spot.x, spot.y, spot.z);
-    ride.car.rotation.y = spot.heading;
-    ride.seat.x = spot.x - Math.sin(spot.heading) * 0.15;
-    ride.seat.z = spot.z - Math.cos(spot.heading) * 0.15;
-    ride.seat.y = spot.y + 0.32;
-    ride.seat.heading = spot.heading;
+    for (const car of ride.cars) {
+      const spot = pointAlong(ride.path, ride.u - car.lag);
+      if (zoom) {
+        car.mesh.rotation.order = "XYZ";
+        car.mesh.rotation.set(0, spot.heading + zoomRoll, 0);
+        car.mesh.position.set(spot.x, spot.y, spot.z);
+        cometSeat.set(COMET_SIT.x, COMET_SIT.y, COMET_SIT.z).applyQuaternion(car.mesh.quaternion);
+        car.seat.x = car.mesh.position.x + cometSeat.x;
+        car.seat.y = car.mesh.position.y + cometSeat.y;
+        car.seat.z = car.mesh.position.z + cometSeat.z;
+      } else {
+        trackForward.set(spot.fx, spot.fy, spot.fz);
+        if (trackForward.lengthSq() < 1e-8) trackForward.set(0, 0, 1);
+        trackForward.normalize();
+        trackUp.set(spot.ux, spot.uy, spot.uz);
+        trackUp.addScaledVector(trackForward, -trackUp.dot(trackForward));
+        if (trackUp.lengthSq() < 1e-6) trackUp.set(0, 1, 0);
+        trackUp.normalize();
+        trackRight.crossVectors(trackUp, trackForward).normalize();
+        trackUp.crossVectors(trackForward, trackRight);
+        trackBasis.makeBasis(trackRight, trackUp, trackForward);
+        car.mesh.quaternion.setFromRotationMatrix(trackBasis);
+        car.mesh.position.set(spot.x, spot.y, spot.z);
+        cometSeat.set(COMET_SIT.x, COMET_SIT.y, COMET_SIT.z).applyQuaternion(car.mesh.quaternion);
+        car.seat.x = car.mesh.position.x + cometSeat.x;
+        car.seat.y = car.mesh.position.y + cometSeat.y;
+        car.seat.z = car.mesh.position.z + cometSeat.z;
+      }
+      car.seat.heading = spot.heading;
+    }
   }
   const spinning = fairCups.some((cup) => !cup.seat.free);
   cupAngle += dt * (spinning ? 1.4 : 0.35);
   fairCups.forEach((cup, index) => {
     const theta = cupAngle + (index * Math.PI * 2) / fairCups.length;
-    const x = 120 + Math.cos(theta) * 8;
-    const z = 268 + Math.sin(theta) * 8;
+    const x = SPIN_X + Math.cos(theta) * 8;
+    const z = SPIN_Z + Math.sin(theta) * 8;
     const y = spinning ? 0.7 + Math.sin(cupAngle * 2 + index) * 1.5 : 0.35;
     cup.mesh.position.set(x, y, z);
     cup.mesh.rotation.y = -theta;
@@ -3030,23 +4101,36 @@ export function stepFair(dt: number, near: { x: number; z: number }[] = [], bloc
     cup.seat.y = y + 0.15;
     cup.seat.heading = -theta + Math.PI;
   });
+  stepSwingChairs(dt);
+  stepZoomCrowd(dt);
+  stepCometCrowd(dt);
   stepLotCars(dt, block);
   stepGameStalls(dt, near);
   stepFoodQueues(dt, near);
 }
 
-function pointAlong(path: { x: number; y: number; z: number }[], u: number) {
+function pointAlong(path: { x: number; y: number; z: number; ux?: number; uy?: number; uz?: number }[], u: number) {
+  const spun = ((u % 1) + 1) % 1;
   const last = Math.max(1, path.length - 1);
-  const scaled = Math.min(0.999, Math.max(0, u)) * last;
+  const scaled = Math.min(0.999, spun) * last;
   const index = Math.floor(scaled);
   const t = scaled - index;
   const from = path[index] ?? path[0]!;
   const to = path[index + 1] ?? from;
+  const ux = (from.ux ?? 0) + ((to.ux ?? 0) - (from.ux ?? 0)) * t;
+  const uy = (from.uy ?? 1) + ((to.uy ?? 1) - (from.uy ?? 1)) * t;
+  const uz = (from.uz ?? 0) + ((to.uz ?? 0) - (from.uz ?? 0)) * t;
   return {
     x: from.x + (to.x - from.x) * t,
     y: from.y + (to.y - from.y) * t,
     z: from.z + (to.z - from.z) * t,
     heading: Math.atan2(to.x - from.x, to.z - from.z),
+    fx: to.x - from.x,
+    fy: to.y - from.y,
+    fz: to.z - from.z,
+    ux,
+    uy,
+    uz,
   };
 }
 
@@ -3452,8 +4536,11 @@ function addAmusementPark(scene: THREE.Scene, colliders: Collider[], twoPlayer: 
   addFoodCourt(scene, colliders);
 
   addFerrisWheel(scene, colliders);
-  addCoaster(scene, 208, 230, 30, 18, 14, 0xff4f6d, "fair-coaster");
-  addCoaster(scene, 78, 255, 16, 11, 6, 0x3dceff, "fair-zoom");
+  addCoaster(scene, 208, 230, 30, 18, 14, "fair-coaster");
+  addCoaster(scene, 78, 255, 16, 11, 6, "fair-zoom");
+  addZoomStation(scene, colliders);
+  addCometStation(scene, colliders);
+  addSpinningChairs(scene, colliders);
   addSpinner(scene);
   addGameBooth(scene, colliders, 146, 162, "rings", 0x3d7dff, "Ring Toss");
   addGameBooth(scene, colliders, 178, 162, "balloons", 0xff8a1e, "Balloon Pop");
@@ -3631,31 +4718,33 @@ function addFerrisWheel(scene: THREE.Scene, colliders: Collider[]) {
   const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 22, 12), glow);
   axle.rotation.z = Math.PI / 2;
   axle.position.set(WHEEL_X, WHEEL_AXLE, WHEEL_Z);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(WHEEL_R, 0.55, 8, 48), glow);
+  scene.add(axle);
+  wheelFrame = new THREE.Group();
+  wheelFrame.position.set(WHEEL_X, WHEEL_AXLE, WHEEL_Z);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(WHEEL_R, 0.55, 8, 64), glow);
   rim.rotation.y = Math.PI / 2;
-  rim.position.set(WHEEL_X, WHEEL_AXLE, WHEEL_Z);
-  scene.add(axle, rim);
-  for (let i = 0; i < 8; i += 1) {
-    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.35, WHEEL_R, 0.35), steel);
-    spoke.position.set(WHEEL_X, WHEEL_AXLE, WHEEL_Z);
-    spoke.rotation.x = (i / 8) * Math.PI * 2;
+  wheelFrame.add(rim);
+  for (let i = 0; i < WHEEL_CARS; i += 1) {
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.22, WHEEL_R, 0.22), steel);
+    spoke.rotation.x = (i / WHEEL_CARS) * Math.PI * 2;
     spoke.geometry.translate(0, WHEEL_R / 2, 0);
-    scene.add(spoke);
+    wheelFrame.add(spoke);
   }
+  scene.add(wheelFrame);
   const cabMat = new THREE.MeshStandardMaterial({ color: 0xfff6ea, roughness: 0.45 });
   const benchMat = new THREE.MeshStandardMaterial({ color: 0x3d7dff, roughness: 0.55 });
-  for (let i = 0; i < 10; i += 1) {
+  for (let i = 0; i < WHEEL_CARS; i += 1) {
     const gondola = new THREE.Group();
     const floor = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.1, 2.1), cabMat);
-    floor.position.y = -1.28;
+    floor.position.y = -1.9;
     const roof = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.12, 2.3), cabMat);
-    roof.position.y = 0.55;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2, 0.08), cabMat);
-    back.position.set(0, -0.6, -0.95);
+    roof.position.y = 0.42;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.35, 0.08), cabMat);
+    back.position.set(0, -1.15, -0.95);
     const bench = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 0.48), benchMat);
-    bench.position.set(0, -0.78, -0.4);
+    bench.position.set(0, -1.4, -0.35);
     const benchBack = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.42, 0.08), cabMat);
-    benchBack.position.set(0, -0.5, -0.62);
+    benchBack.position.set(0, -1.12, -0.58);
     gondola.add(floor, roof, back, bench, benchBack);
     for (const [px, pz] of [
       [-1.05, -0.95],
@@ -3663,12 +4752,12 @@ function addFerrisWheel(scene: THREE.Scene, colliders: Collider[]) {
       [-1.05, 0.95],
       [1.05, 0.95],
     ] as const) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.75, 0.1), cabMat);
-      post.position.set(px, -0.38, pz);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.2, 0.1), cabMat);
+      post.position.set(px, -0.78, pz);
       gondola.add(post);
     }
     const railL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.32, 1.7), cabMat);
-    railL.position.set(-1.05, -1.02, 0.05);
+    railL.position.set(-1.05, -1.55, 0.05);
     const railR = railL.clone();
     railR.position.x = 1.05;
     gondola.add(railL, railR);
@@ -3689,13 +4778,336 @@ function addFerrisWheel(scene: THREE.Scene, colliders: Collider[]) {
     cafeSeats.push(seat);
     wheelSeats.push(seat);
   }
-  const deck = new THREE.Mesh(
-    new THREE.BoxGeometry(6, 0.2, 6),
+  const entrance = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.2, 2.8),
     new THREE.MeshStandardMaterial({ color: 0xffe56a, roughness: 0.55 }),
   );
-  deck.position.set(WHEEL_X, 0.2, WHEEL_Z);
-  scene.add(deck);
-  addSign(scene, "Ferris wheel", WHEEL_X + 16, WHEEL_Z + WHEEL_R + 4, "#ffd0ea");
+  entrance.position.set(WHEEL_X, 0.2, WHEEL_IN_Z);
+  const exit = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.2, 2.8),
+    new THREE.MeshStandardMaterial({ color: 0x3d7dff, roughness: 0.55 }),
+  );
+  exit.position.set(WHEEL_X, 0.2, WHEEL_OUT_Z);
+  scene.add(entrance, exit);
+  const gateMat = new THREE.MeshStandardMaterial({ color: 0xf4f7ff, metalness: 0.35, roughness: 0.4 });
+  const gateL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.9, 0.16), gateMat);
+  gateL.position.set(WHEEL_X - 5.4, 0.45, WHEEL_Z);
+  const gateR = gateL.clone();
+  gateR.position.x = WHEEL_X + 5.4;
+  const gateBar = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.08, 0.1), gateMat);
+  gateBar.position.set(WHEEL_X, 0.78, WHEEL_Z);
+  const gateLow = gateBar.clone();
+  gateLow.position.y = 0.38;
+  scene.add(gateL, gateR, gateBar, gateLow);
+  colliders.push({ minX: WHEEL_X - 8.6, maxX: WHEEL_X + 8.6, minZ: WHEEL_Z - 0.45, maxZ: WHEEL_Z + 0.45, maxY: 1.05 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xc4553a, roughness: 0.65 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0xf4f7ff, roughness: 0.4, metalness: 0.35 });
+  const lineFront = WHEEL_IN_Z - 1.7;
+  const lineBack = WHEEL_IN_Z - 2.2 - 5 * 1.05 - 0.4;
+  for (const side of [-1, 1]) {
+    const px = WHEEL_X + side * 1.05;
+    for (let i = 0; i < 5; i += 1) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.15, 8), postMat);
+      post.position.set(px, 0.58, lineFront + ((lineBack - lineFront) * i) / 4);
+      scene.add(post);
+    }
+    for (const y of [0.42, 0.9]) {
+      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, lineFront - lineBack, 6), ropeMat);
+      rope.rotation.x = Math.PI / 2;
+      rope.position.set(px, y, (lineFront + lineBack) / 2);
+      scene.add(rope);
+    }
+  }
+  const worker = makePerson(0xff4fa3);
+  setHair(worker, "bun");
+  worker.scale.setScalar(1.5);
+  worker.position.set(WHEEL_X + 2.3, 0, WHEEL_IN_Z - 0.2);
+  worker.rotation.y = Math.PI;
+  const help = stallBubble("This way!");
+  help.position.set(0, 1.65, 0.5);
+  help.scale.set(2.8, 0.9, 1);
+  worker.add(help);
+  scene.add(worker);
+  wheelWorker = worker;
+  const shirts = [0x4c8dff, 0xf2d34b, 0x49b36a, 0xe25b5b, 0xb07be0, 0xf48fb1];
+  const hairs = ["short", "long", "curly", "bun", "ponytail", "spiky"];
+  for (let i = 0; i < 6; i += 1) addWheelWaiter(scene, i, shirts[i]!, hairs[i]!);
+  addSign(scene, "Entrance", WHEEL_X - 6, WHEEL_IN_Z, "#ffe56a");
+  addSign(scene, "Exit", WHEEL_X + 6, WHEEL_OUT_Z, "#7eb6ff");
+  addSign(scene, "Ferris wheel", WHEEL_X + 16, WHEEL_Z - WHEEL_R + 14, "#ffd0ea");
+  addWheelTimer(scene, WHEEL_X + 4.8, WHEEL_IN_Z);
+}
+
+function makeTornadoCar(lead: boolean) {
+  const car = new THREE.Group();
+  const navy = new THREE.MeshStandardMaterial({ color: 0x1c3148, roughness: 0.4, metalness: 0.3 });
+  const cloud = new THREE.MeshStandardMaterial({ color: 0xf4f8ff, roughness: 0.35 });
+  const gust = new THREE.MeshStandardMaterial({ color: 0x3ad0e6, emissive: 0x147a96, emissiveIntensity: 0.45, roughness: 0.3 });
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.7, 0.42, 12), navy);
+  bowl.position.y = 0.48;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.07, 8, 18), gust);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.7;
+  const funnel = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.9, 10), cloud);
+  funnel.position.set(0, 1.18, 0.38);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.045, 6, 12), gust);
+  band.rotation.x = Math.PI / 2;
+  band.position.set(0, 1.02, 0.38);
+  const perch = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.55), cloud);
+  perch.position.set(0, 0.92, -0.15);
+  car.add(bowl, rim, funnel, band, perch);
+  if (lead) {
+    const swirl = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.04, 6, 12), gust);
+    swirl.rotation.x = Math.PI / 2;
+    swirl.position.set(0, 1.55, 0.38);
+    car.add(swirl);
+  }
+  return car;
+}
+
+function makeCometCar(lead: boolean) {
+  const car = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.4, emissive: 0xff5a00, emissiveIntensity: 0.15 });
+  const cream = new THREE.MeshStandardMaterial({ color: 0xfff4d2, roughness: 0.4 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x241b3d, roughness: 0.18, metalness: 0.25 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.5, 1.85), bodyMat);
+  body.position.y = 0.58;
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.38, 0.62, 8), cream);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.set(0, 0.66, 1.15);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.4), bodyMat);
+  fin.position.set(0, 1.0, -0.78);
+  const window = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.26, 0.62), glass);
+  window.position.set(0, 0.9, 0.12);
+  const perch = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.08, 0.7), cream);
+  perch.position.set(0, 0.92, -0.15);
+  car.add(body, nose, fin, window, perch);
+  if (lead) {
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.14), cream);
+    star.position.set(0, 1.08, 1.22);
+    car.add(star);
+  }
+  return car;
+}
+
+function addZoomStation(scene: THREE.Scene, colliders: Collider[]) {
+  const entrance = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.2, 2.8),
+    new THREE.MeshStandardMaterial({ color: 0xffe56a, roughness: 0.55 }),
+  );
+  entrance.position.set(ZOOM_X, 0.2, ZOOM_IN_Z);
+  const exit = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.2, 2.8),
+    new THREE.MeshStandardMaterial({ color: 0x3d7dff, roughness: 0.55 }),
+  );
+  exit.position.set(ZOOM_X, 0.2, ZOOM_OUT_Z);
+  scene.add(entrance, exit);
+  const gateMat = new THREE.MeshStandardMaterial({ color: 0xf4f7ff, metalness: 0.35, roughness: 0.4 });
+  const gateZ = (ZOOM_IN_Z + ZOOM_OUT_Z) / 2;
+  const gateL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.9, 0.16), gateMat);
+  gateL.position.set(ZOOM_X - 5.4, 0.45, gateZ);
+  const gateR = gateL.clone();
+  gateR.position.x = ZOOM_X + 5.4;
+  const gateBar = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.08, 0.1), gateMat);
+  gateBar.position.set(ZOOM_X, 0.78, gateZ);
+  const gateLow = gateBar.clone();
+  gateLow.position.y = 0.38;
+  scene.add(gateL, gateR, gateBar, gateLow);
+  colliders.push({ minX: ZOOM_X - 8.6, maxX: ZOOM_X + 8.6, minZ: gateZ - 0.45, maxZ: gateZ + 0.45, maxY: 1.05 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xc4553a, roughness: 0.65 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0xf4f7ff, roughness: 0.4, metalness: 0.35 });
+  const lineFront = ZOOM_IN_Z - 1.7;
+  const lineBack = ZOOM_IN_Z - 2.2 - 5 * 1.05 - 0.4;
+  for (const side of [-1, 1]) {
+    const px = ZOOM_X + side * 1.05;
+    for (let i = 0; i < 5; i += 1) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.15, 8), postMat);
+      post.position.set(px, 0.58, lineFront + ((lineBack - lineFront) * i) / 4);
+      scene.add(post);
+    }
+    for (const y of [0.42, 0.9]) {
+      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, lineFront - lineBack, 6), ropeMat);
+      rope.rotation.x = Math.PI / 2;
+      rope.position.set(px, y, (lineFront + lineBack) / 2);
+      scene.add(rope);
+    }
+  }
+  const consoleMat = new THREE.MeshStandardMaterial({ color: 0x2a2438, roughness: 0.45, metalness: 0.25 });
+  const desk = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.95, 0.55), consoleMat);
+  desk.position.set(ZOOM_X + 3.5, 0.48, ZOOM_IN_Z + 0.15);
+  zoomButton = new THREE.MeshStandardMaterial({ color: 0xff4a4a, emissive: 0xff4a4a, emissiveIntensity: 0.35, roughness: 0.35 });
+  const button = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.28), zoomButton);
+  button.position.set(ZOOM_X + 3.5, 1.02, ZOOM_IN_Z + 0.15);
+  const lever = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.08), new THREE.MeshStandardMaterial({ color: 0xffe56a, roughness: 0.4 }));
+  lever.position.set(ZOOM_X + 3.15, 1.08, ZOOM_IN_Z + 0.15);
+  scene.add(desk, button, lever);
+  const worker = makePerson(0xff4fa3);
+  setHair(worker, "bun");
+  worker.scale.setScalar(1.5);
+  worker.position.set(ZOOM_X + 2.35, 0, ZOOM_IN_Z - 0.15);
+  worker.rotation.y = Math.PI;
+  const help = stallBubble("This way!");
+  help.position.set(0, 1.65, 0.5);
+  help.scale.set(2.8, 0.9, 1);
+  worker.add(help);
+  scene.add(worker);
+  zoomWorker = worker;
+  const shirts = [0x4c8dff, 0xf2d34b, 0x49b36a, 0xe25b5b, 0xb07be0, 0xf48fb1];
+  const hairs = ["short", "long", "curly", "bun", "ponytail", "spiky"];
+  for (let i = 0; i < 6; i += 1) addZoomWaiter(scene, i, shirts[i]!, hairs[i]!);
+  addSign(scene, "Entrance", ZOOM_X - 6, ZOOM_IN_Z, "#ffe56a");
+  addSign(scene, "Exit", ZOOM_X + 6, ZOOM_OUT_Z, "#7eb6ff");
+}
+
+function addCometStation(scene: THREE.Scene, colliders: Collider[]) {
+  const entrance = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.2, 2.8),
+    new THREE.MeshStandardMaterial({ color: 0xffe56a, roughness: 0.55 }),
+  );
+  entrance.position.set(COMET_X, 0.2, COMET_IN_Z);
+  const exit = new THREE.Mesh(
+    new THREE.BoxGeometry(4.4, 0.2, 2.8),
+    new THREE.MeshStandardMaterial({ color: 0x3d7dff, roughness: 0.55 }),
+  );
+  exit.position.set(COMET_X, 0.2, COMET_OUT_Z);
+  scene.add(entrance, exit);
+  const gateMat = new THREE.MeshStandardMaterial({ color: 0xf4f7ff, metalness: 0.35, roughness: 0.4 });
+  const gateZ = (COMET_IN_Z + COMET_OUT_Z) / 2;
+  const gateL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.9, 0.16), gateMat);
+  gateL.position.set(COMET_X - 5.4, 0.45, gateZ);
+  const gateR = gateL.clone();
+  gateR.position.x = COMET_X + 5.4;
+  const gateBar = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.08, 0.1), gateMat);
+  gateBar.position.set(COMET_X, 0.78, gateZ);
+  const gateLow = gateBar.clone();
+  gateLow.position.y = 0.38;
+  scene.add(gateL, gateR, gateBar, gateLow);
+  colliders.push({ minX: COMET_X - 8.6, maxX: COMET_X + 8.6, minZ: gateZ - 0.45, maxZ: gateZ + 0.45, maxY: 1.05 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xc4553a, roughness: 0.65 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0xf4f7ff, roughness: 0.4, metalness: 0.35 });
+  const lineFront = COMET_IN_Z - 1.7;
+  const lineBack = COMET_IN_Z - 2.2 - 5 * 1.05 - 0.4;
+  for (const side of [-1, 1]) {
+    const px = COMET_X + side * 1.05;
+    for (let i = 0; i < 5; i += 1) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.15, 8), postMat);
+      post.position.set(px, 0.58, lineFront + ((lineBack - lineFront) * i) / 4);
+      scene.add(post);
+    }
+    for (const y of [0.42, 0.9]) {
+      const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, lineFront - lineBack, 6), ropeMat);
+      rope.rotation.x = Math.PI / 2;
+      rope.position.set(px, y, (lineFront + lineBack) / 2);
+      scene.add(rope);
+    }
+  }
+  const consoleMat = new THREE.MeshStandardMaterial({ color: 0x2a2438, roughness: 0.45, metalness: 0.25 });
+  const desk = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.95, 0.55), consoleMat);
+  desk.position.set(COMET_X + 3.5, 0.48, COMET_IN_Z + 0.15);
+  cometButton = new THREE.MeshStandardMaterial({ color: 0xff4a4a, emissive: 0xff4a4a, emissiveIntensity: 0.35, roughness: 0.35 });
+  const button = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.28), cometButton);
+  button.position.set(COMET_X + 3.5, 1.02, COMET_IN_Z + 0.15);
+  const lever = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.08), new THREE.MeshStandardMaterial({ color: 0xffe56a, roughness: 0.4 }));
+  lever.position.set(COMET_X + 3.15, 1.08, COMET_IN_Z + 0.15);
+  scene.add(desk, button, lever);
+  const worker = makePerson(0xff7a1a);
+  setHair(worker, "bun");
+  worker.scale.setScalar(1.5);
+  worker.position.set(COMET_X + 2.35, 0, COMET_IN_Z - 0.15);
+  worker.rotation.y = Math.PI;
+  const help = stallBubble("This way!");
+  help.position.set(0, 1.65, 0.5);
+  help.scale.set(2.8, 0.9, 1);
+  worker.add(help);
+  scene.add(worker);
+  cometWorker = worker;
+  const shirts = [0x4c8dff, 0xf2d34b, 0x49b36a, 0xe25b5b, 0xb07be0, 0xf48fb1];
+  const hairs = ["short", "long", "curly", "bun", "ponytail", "spiky"];
+  for (let i = 0; i < 6; i += 1) addCometWaiter(scene, i, shirts[i]!, hairs[i]!);
+  addSign(scene, "Entrance", COMET_X - 6, COMET_IN_Z, "#ffe56a");
+  addSign(scene, "Exit", COMET_X + 6, COMET_OUT_Z, "#7eb6ff");
+}
+
+function bigCoasterPath() {
+  const raw: { x: number; y: number; z: number }[] = [{ x: 244, y: 1.5, z: 208 }];
+  const line = (x: number, y: number, z: number, steps: number) => {
+    const from = raw[raw.length - 1]!;
+    for (let i = 1; i <= steps; i += 1) {
+      const t = i / steps;
+      raw.push({
+        x: from.x + (x - from.x) * t,
+        y: from.y + (y - from.y) * t,
+        z: from.z + (z - from.z) * t,
+      });
+    }
+  };
+  const loopX = (cx: number, cy: number, cz: number, radius: number, steps: number) => {
+    for (let i = 1; i <= steps; i += 1) {
+      const angle = (i / steps) * Math.PI * 2;
+      raw.push({
+        x: cx + Math.sin(angle) * radius,
+        y: cy - Math.cos(angle) * radius,
+        z: cz,
+      });
+    }
+  };
+  const loopWest = (cx: number, cy: number, cz: number, radius: number, steps: number) => {
+    for (let i = 1; i <= steps; i += 1) {
+      const angle = (i / steps) * Math.PI * 2;
+      raw.push({
+        x: cx - Math.sin(angle) * radius,
+        y: cy - Math.cos(angle) * radius,
+        z: cz,
+      });
+    }
+  };
+  const loopSouth = (cx: number, cy: number, cz: number, radius: number, steps: number) => {
+    for (let i = 1; i <= steps; i += 1) {
+      const angle = (i / steps) * Math.PI * 2;
+      raw.push({
+        x: cx,
+        y: cy - Math.cos(angle) * radius,
+        z: cz - Math.sin(angle) * radius,
+      });
+    }
+  };
+  line(244, 1.5, 220, 6);
+  line(244, 74, 244, 56);
+  line(236, 78, 252, 5);
+  line(214, 8, 272, 4);
+  line(168, 8, 284, 4);
+  line(186, 8, 284, 3);
+  loopX(186, 17, 284, 8, 28);
+  line(210, 8, 284, 3);
+  line(210, 8, 258, 4);
+  line(190, 8, 252, 3);
+  line(168, 8, 252, 2);
+  loopWest(168, 16, 252, 8, 24);
+  line(174, 8, 236, 4);
+  line(188, 8, 232, 3);
+  line(188, 8, 224, 2);
+  loopSouth(188, 15, 224, 7, 24);
+  line(188, 6, 208, 3);
+  line(244, 1.5, 208, 6);
+  const first = raw[0]!;
+  raw.push({ x: first.x, y: first.y, z: first.z });
+  const up = new THREE.Vector3(0, 1, 0);
+  const tangent = new THREE.Vector3();
+  return raw.map((point, index) => {
+    const prev = raw[Math.max(0, index - 1)]!;
+    const next = raw[Math.min(raw.length - 1, index + 1)]!;
+    tangent.set(next.x - prev.x, next.y - prev.y, next.z - prev.z);
+    if (tangent.lengthSq() < 1e-8) tangent.set(0, 0, 1);
+    tangent.normalize();
+    up.addScaledVector(tangent, -up.dot(tangent));
+    if (up.lengthSq() < 1e-6) {
+      up.set(0, 1, 0);
+      up.addScaledVector(tangent, -tangent.y);
+    }
+    if (up.lengthSq() < 1e-6) up.set(1, 0, 0);
+    up.normalize();
+    return { x: point.x, y: point.y, z: point.z, ux: up.x, uy: up.y, uz: up.z };
+  });
 }
 
 function addCoaster(
@@ -3705,66 +5117,239 @@ function addCoaster(
   rx: number,
   rz: number,
   hill: number,
-  color: number,
   venue: string,
 ) {
-  const path: { x: number; y: number; z: number }[] = [];
-  for (let i = 0; i <= 28; i += 1) {
-    const angle = (i / 28) * Math.PI * 2;
-    path.push({
-      x: cx + Math.cos(angle) * rx,
-      z: cz + Math.sin(angle) * rz,
-      y: 1.1 + Math.max(0, Math.sin(angle)) * hill,
-    });
+  const tornado = venue === "fair-zoom";
+  const path: { x: number; y: number; z: number; ux?: number; uy?: number; uz?: number }[] = [];
+  if (tornado) {
+    for (let i = 0; i <= 28; i += 1) {
+      const angle = (i / 28) * Math.PI * 2;
+      path.push({
+        x: cx + Math.cos(angle) * rx,
+        z: cz + Math.sin(angle) * rz,
+        y: 1.1 + Math.max(0, Math.sin(angle)) * hill,
+        ux: 0,
+        uy: 1,
+        uz: 0,
+      });
+    }
+  } else {
+    path.push(...bigCoasterPath());
   }
-  const railMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.25, roughness: 0.4 });
+  const railColor = tornado ? 0x1aa3c7 : 0x7a4dff;
+  const railMat = new THREE.MeshStandardMaterial({ color: railColor, emissive: railColor, emissiveIntensity: 0.35, roughness: 0.4 });
+  const supportMat = new THREE.MeshStandardMaterial({ color: tornado ? 0xd5dee8 : 0xe6e1f6, roughness: 0.55 });
+  const railForward = new THREE.Vector3();
+  const railUp = new THREE.Vector3();
+  const railRight = new THREE.Vector3();
+  const railBasis = new THREE.Matrix4();
   for (let i = 0; i < path.length - 1; i += 1) {
     const from = path[i]!;
     const to = path[i + 1]!;
-    const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.28, Math.max(0.4, len)), railMat);
+    railForward.set(to.x - from.x, to.y - from.y, to.z - from.z);
+    const len = railForward.length();
+    if (len < 0.35) continue;
+    railForward.multiplyScalar(1 / len);
+    railUp.set(from.ux ?? 0, from.uy ?? 1, from.uz ?? 0);
+    railUp.addScaledVector(railForward, -railUp.dot(railForward));
+    if (railUp.lengthSq() < 1e-6) railUp.set(0, 1, 0);
+    railUp.normalize();
+    railRight.crossVectors(railUp, railForward).normalize();
+    railUp.crossVectors(railForward, railRight);
+    railBasis.makeBasis(railRight, railUp, railForward);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.28, len), railMat);
+    rail.quaternion.setFromRotationMatrix(railBasis);
     rail.position.set((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
-    rail.lookAt(to.x, to.y, to.z);
     scene.add(rail);
-    if (from.y > 2.2 && i % 3 === 0) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, from.y, 0.35), railMat);
+    if (from.y > 3 && (from.uy ?? 1) > 0.55 && i % 4 === 0) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, from.y, 0.35), supportMat);
       post.position.set(from.x, from.y / 2, from.z);
       scene.add(post);
     }
   }
-  const car = new THREE.Group();
-  const shell = new THREE.MeshStandardMaterial({ color: 0xfff3c4, roughness: 0.45 });
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.1, 2.5), shell);
-  floor.position.y = 0.28;
-  const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.85, 2.5), railMat);
-  sideL.position.set(-0.85, 0.75, 0);
-  const sideR = sideL.clone();
-  sideR.position.x = 0.85;
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.85, 0.1), railMat);
-  backWall.position.set(0, 0.75, -1.15);
-  const bench = new THREE.Mesh(
-    new THREE.BoxGeometry(1.4, 0.1, 0.5),
-    new THREE.MeshStandardMaterial({ color: 0x3d7dff, roughness: 0.55 }),
-  );
-  bench.position.set(0, 0.74, -0.2);
-  car.add(floor, sideL, sideR, backWall, bench);
-  scene.add(car);
+  const count = 4;
+  const cars: { mesh: THREE.Group; seat: CafeSeat; lag: number }[] = [];
   const start = path[0]!;
-  const seat: CafeSeat = {
-    x: start.x,
-    z: start.z,
-    floor: 0,
-    heading: 0,
-    free: true,
-    saved: true,
-    y: 0.5,
-    venue,
-    door: { x: start.x, z: start.z },
-    inside: { x: start.x, z: start.z },
-  };
-  cafeSeats.push(seat);
-  fairCoasters.push({ path, car, seat, u: 0, going: false, latched: false });
-  addSign(scene, venue === "fair-zoom" ? "Zoom coaster" : "Big coaster", cx, cz - rz - 4, "#ffe0c2");
+  const gap = tornado ? 0.042 : 3 / Math.max(1, path.length - 1);
+  for (let i = 0; i < count; i += 1) {
+    const mesh = tornado ? makeTornadoCar(i === 0) : makeCometCar(i === 0);
+    scene.add(mesh);
+    const seat: CafeSeat = {
+      x: start.x,
+      z: start.z,
+      floor: 0,
+      heading: 0,
+      free: true,
+      saved: true,
+      y: 0.5,
+      venue,
+      door: { x: start.x, z: start.z },
+      inside: { x: start.x, z: start.z },
+    };
+    cars.push({ mesh, seat, lag: i * gap });
+  }
+  for (let i = cars.length - 1; i >= 0; i -= 1) cafeSeats.push(cars[i]!.seat);
+  fairCoasters.push({ path, cars, u: 0, going: false, latched: false });
+  if (tornado) addSign(scene, "Spinning Tornado", cx, cz - rz - 4, "#b7f3ff");
+  else addSign(scene, "Comet Zoom", 214, 202, "#d8c6ff");
+}
+
+function makeSwingChair(color: number) {
+  const chair = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({ color, roughness: 0.42, emissive: color, emissiveIntensity: 0.12 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0xe7edf4, metalness: 0.45, roughness: 0.32 });
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(1.33, 0.22, 1.15), paint);
+  seat.name = "cushion";
+  seat.position.y = -1.61;
+  const back = new THREE.Mesh(new THREE.BoxGeometry(1.33, 1.2, 0.14), paint);
+  back.position.set(0, -0.95, -0.5);
+  const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.59, 0.98), paint);
+  sideL.position.set(-0.64, -1.15, 0.03);
+  const sideR = sideL.clone();
+  sideR.position.x = 0.64;
+  const bar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.1, 0.1), metal);
+  bar.position.set(0, -1.04, 0.46);
+  const hookL = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.6, 6), metal);
+  hookL.position.set(-0.42, -0.81, -0.28);
+  const hookR = hookL.clone();
+  hookR.position.x = 0.42;
+  chair.add(seat, back, sideL, sideR, bar, hookL, hookR);
+  return chair;
+}
+
+function addSpinningChairs(scene: THREE.Scene, colliders: Collider[]) {
+  const red = new THREE.MeshStandardMaterial({ color: 0xd1262f, roughness: 0.45, emissive: 0x6a1016, emissiveIntensity: 0.18 });
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xffd23a, roughness: 0.42, emissive: 0x8a6410, emissiveIntensity: 0.16 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.4 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(10.2, 10.5, 0.32, 32), red);
+  base.position.set(CHAIR_X, 0.16, CHAIR_Z);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(9.3, 0.2, 8, 36), yellow);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.set(CHAIR_X, 0.4, CHAIR_Z);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 1.12, CHAIR_HUB, 14), white);
+  pole.position.set(CHAIR_X, CHAIR_HUB / 2, CHAIR_Z);
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.28, 0.4, 14), red);
+  band.position.set(CHAIR_X, 3.4, CHAIR_Z);
+  const bandTop = band.clone();
+  bandTop.position.y = CHAIR_HUB - 0.9;
+  scene.add(base, ring, pole, band, bandTop);
+  colliders.push({ minX: CHAIR_X - 1, maxX: CHAIR_X + 1, minZ: CHAIR_Z - 1, maxZ: CHAIR_Z + 1, maxY: CHAIR_HUB });
+  const rotor = new THREE.Group();
+  rotor.position.set(CHAIR_X, CHAIR_HUB, CHAIR_Z);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(6.6, 2.6, 24), red);
+  roof.position.y = 1.5;
+  const brim = new THREE.Mesh(new THREE.TorusGeometry(6.05, 0.24, 8, 32), yellow);
+  brim.rotation.x = Math.PI / 2;
+  brim.position.y = 0.2;
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 12), yellow);
+  cap.position.y = 2.9;
+  rotor.add(roof, brim, cap);
+  const chainMat = new THREE.MeshStandardMaterial({ color: 0x2a3140, metalness: 0.65, roughness: 0.3 });
+  const colors = [0xff4a4a, 0xffd23a, 0x3d7dff, 0x3ddc84, 0xff8a1e, 0xf48fb1];
+  const count = 18;
+  for (let i = 0; i < count; i += 1) {
+    const pivot = new THREE.Group();
+    const chain = new THREE.Group();
+    chain.position.set(0, 0, CHAIR_RIM);
+    const linkL = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, CHAIR_CHAIN, 6), chainMat);
+    linkL.position.set(-0.4, -CHAIR_CHAIN / 2, 0);
+    const linkR = linkL.clone();
+    linkR.position.x = 0.4;
+    const seatMesh = makeSwingChair(colors[i % colors.length]!);
+    seatMesh.position.y = -CHAIR_CHAIN;
+    chain.add(linkL, linkR, seatMesh);
+    pivot.add(chain);
+    rotor.add(pivot);
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 8, 8),
+      new THREE.MeshStandardMaterial({ color: colors[i % colors.length]!, emissive: colors[i % colors.length]!, emissiveIntensity: 0.8 }),
+    );
+    bulb.position.set(0, 0.15, CHAIR_RIM);
+    pivot.add(bulb);
+    const seat: CafeSeat = {
+      x: CHAIR_X,
+      z: CHAIR_Z,
+      floor: 0,
+      heading: 0,
+      free: true,
+      saved: true,
+      y: 1.8,
+      venue: "fair-chair",
+      door: { x: CHAIR_X, z: CHAIR_Z - 16.4 },
+      inside: { x: CHAIR_X, z: CHAIR_Z },
+    };
+    cafeSeats.push(seat);
+    swingChairs.push({ pivot, chain, seatMesh, seat });
+  }
+  scene.add(rotor);
+  addSign(scene, "Spinning Chairs", CHAIR_X - 18, CHAIR_Z - 8, "#ffe08a");
+}
+
+export function chairExitSpot() {
+  return { x: CHAIR_X, z: CHAIR_Z - 16.8, heading: Math.PI };
+}
+
+export function mountChairRider(seat: CafeSeat, mesh: THREE.Object3D) {
+  const chair = swingChairs.find((item) => item.seat === seat);
+  if (!chair) return;
+  chair.seatMesh.add(mesh);
+  mesh.position.set(0, -2.08, 0.1);
+  mesh.rotation.set(0, 0, 0);
+  if (mesh instanceof THREE.Group) poseSitting(mesh, true);
+}
+
+export function unmountChairRider(mesh: THREE.Object3D) {
+  const chair = swingChairs.find((item) => item.seatMesh === mesh.parent);
+  if (!chair) return;
+  let node: THREE.Object3D = chair.seatMesh;
+  while (node.parent && !(node.parent instanceof THREE.Scene)) node = node.parent;
+  const scene = node.parent;
+  if (!scene) return;
+  scene.add(mesh);
+  mesh.rotation.set(0, 0, 0);
+}
+
+function stepSwingChairs(dt: number) {
+  const riding = swingChairs.some((chair) => !chair.seat.free);
+  chairClock += dt;
+  let target = CHAIR_FLY;
+  let speed = 1.2;
+  if (riding) {
+    target = 1.16;
+    speed = 1.75;
+  } else {
+    const cycle = chairClock % 24;
+    if (cycle < 3.5) {
+      const t = cycle / 3.5;
+      target = CHAIR_HANG + (CHAIR_FLY - CHAIR_HANG) * t;
+      speed = 0.45 + t * 0.8;
+    } else if (cycle < 17) {
+      target = CHAIR_FLY;
+      speed = 1.25;
+    } else if (cycle < 20.5) {
+      const t = (cycle - 17) / 3.5;
+      target = CHAIR_FLY + (CHAIR_HANG - CHAIR_FLY) * t;
+      speed = 1.25 - t * 0.8;
+    } else {
+      target = CHAIR_HANG;
+      speed = 0.4;
+    }
+  }
+  chairSwing += (target - chairSwing) * Math.min(1, dt * 1.3);
+  chairAngle += dt * speed;
+  swingChairs.forEach((chair, index) => {
+    const theta = chairAngle + (index * Math.PI * 2) / swingChairs.length;
+    chair.pivot.rotation.y = theta;
+    chair.chain.rotation.x = -chairSwing;
+    chair.seatMesh.rotation.x = chairSwing;
+    const cushion = chair.seatMesh.getObjectByName("cushion");
+    cushion?.updateWorldMatrix(true, false);
+    const e = cushion?.matrixWorld.elements ?? chair.seatMesh.matrixWorld.elements;
+    chair.seat.x = e[12] ?? chair.seat.x;
+    chair.seat.y = e[13] ?? chair.seat.y;
+    chair.seat.z = e[14] ?? chair.seat.z;
+    chair.seat.heading = theta;
+  });
 }
 
 function addSpinner(scene: THREE.Scene) {
@@ -3772,7 +5357,7 @@ function addSpinner(scene: THREE.Scene) {
     new THREE.CylinderGeometry(0.4, 0.5, 3.2, 10),
     new THREE.MeshStandardMaterial({ color: 0xb07be0, emissive: 0x6a3d9a, emissiveIntensity: 0.35, roughness: 0.4 }),
   );
-  pole.position.set(120, 1.6, 268);
+  pole.position.set(SPIN_X, 1.6, SPIN_Z);
   scene.add(pole);
   for (let i = 0; i < 3; i += 1) {
     const cup = new THREE.Group();
@@ -3784,21 +5369,21 @@ function addSpinner(scene: THREE.Scene) {
     cup.add(bowl);
     scene.add(cup);
     const seat: CafeSeat = {
-      x: 120,
-      z: 268,
+      x: SPIN_X,
+      z: SPIN_Z,
       floor: 0,
       heading: 0,
       free: true,
       saved: true,
       y: 0.4,
       venue: "fair-spin",
-      door: { x: 120, z: 268 },
-      inside: { x: 120, z: 268 },
+      door: { x: SPIN_X, z: SPIN_Z },
+      inside: { x: SPIN_X, z: SPIN_Z },
     };
     cafeSeats.push(seat);
     fairCups.push({ mesh: cup, seat });
   }
-  addSign(scene, "Spin cups", 132, 276, "#e7d6ff");
+  addSign(scene, "Spin cups", SPIN_X - 12, SPIN_Z, "#e7d6ff");
 }
 
 type StallTarget = { mesh: THREE.Object3D; alive: boolean };
@@ -3834,8 +5419,8 @@ const fairGameStalls: FairStall[] = [];
 const fairFoodTalk: { x: number; z: number; bubble: THREE.Sprite }[] = [];
 const fairFoodLines: { mesh: THREE.Group; phase: number }[] = [];
 const LINE_GAP = 0.95;
-const LINE_START = 16;
-const LINE_MAX = 16;
+const LINE_START = 6;
+const LINE_MAX = 8;
 const LINE_YELL = "HEY! GET TO THE BACK OF THE LINE!";
 let moveColliders: Collider[] = [];
 
@@ -3922,8 +5507,8 @@ function ridePath(from: { x: number; z: number }) {
   const stops = [
     { x: 108, z: 188 },
     { x: 150, z: 176 },
-    { x: 186, z: 214 },
-    { x: 112, z: 246 },
+    { x: 96, z: 174 },
+    { x: 130, z: 168 },
   ];
   const first = stops[Math.floor(Math.random() * stops.length)] ?? stops[0]!;
   const second = stops[(stops.indexOf(first) + 1) % stops.length] ?? first;
@@ -4095,7 +5680,7 @@ function dropFoodPlayer(queue: FoodQueue, who: 1 | 2) {
   for (const player of queue.players) if (player.slot > mine.slot) player.slot -= 1;
 }
 
-export function approachFoodLine(who: 1 | 2, x: number, z: number, active: boolean) {
+export function approachFoodLine(who: 1 | 2, x: number, z: number, active: boolean): { x: number; z: number; note?: string } | null {
   if (!active) {
     for (const queue of fairQueues) dropFoodPlayer(queue, who);
     return null;
@@ -4111,22 +5696,26 @@ export function approachFoodLine(who: 1 | 2, x: number, z: number, active: boole
       if (last < 0 && nearFront) {
         for (const other of fairQueues) dropFoodPlayer(other, who);
         queue.players.push({ who, slot: 0 });
-        continue;
+        const spot = lineSpot(queue, 0);
+        return { x: spot.x, z: spot.z };
       }
       if (nearFront || (inLine && z > back.z + 0.55)) return sendFoodLineBack(queue, who);
       if (Math.hypot(x - back.x, z - back.z) < 1.8 && z <= back.z + 0.35) {
         for (const other of fairQueues) dropFoodPlayer(other, who);
-        queue.players.push({ who, slot: lineMaxSlot(queue) + 1 });
+        const slot = lineMaxSlot(queue) + 1;
+        queue.players.push({ who, slot });
+        const spot = lineSpot(queue, slot);
+        return { x: spot.x, z: spot.z };
       }
       continue;
     }
     const spot = lineSpot(queue, mine.slot);
-    const away = Math.abs(x - queue.lineX) > 2.8 || z < spot.z - 3.2 || z > queue.frontZ + 1.2;
-    if (away) {
+    if (mine.slot === 0 && z < spot.z - 0.08) {
       dropFoodPlayer(queue, who);
       continue;
     }
     if (mine.slot > 0 && z > spot.z + LINE_GAP * 0.72) return sendFoodLineBack(queue, who);
+    return { x: spot.x, z: spot.z };
   }
   return null;
 }

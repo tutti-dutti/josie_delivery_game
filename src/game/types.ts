@@ -49,6 +49,7 @@ export type HudState = {
   canSit: boolean;
   sitting: boolean;
   canGetOut: boolean;
+  canLeaveLine: boolean;
   canGetInCar: boolean;
   canReturnToCar: boolean;
   garageOpen: boolean;

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Sounds } from "./audio";
-import { approachFoodLine, atFoodTurn, buildCity, dressWalker, fairPressMeshes, fairStalls, FLOOR_H, lightSaysStop, makePerson, paintPoliceLights, paintSignals, passParkGate, poseSitting, pressFairItem, ranRedLight, setHair, stepFair, type CafeSeat, type TrafficCar } from "./city";
+import { approachCometLine, approachFoodLine, approachWheelLine, approachZoomLine, atFoodTurn, buildCity, claimPlayerCometSeat, claimPlayerWheelSeat, claimPlayerZoomSeat, cometExitSpot, cometRideOn, dressWalker, fairPressMeshes, fairStalls, FLOOR_H, lightSaysStop, makePerson, mountWheelRider, paintPoliceLights, paintSignals, mountCometRider, mountChairRider, passParkGate, playerInLine, poseSitting, pressFairItem, ranRedLight, setHair, stepFair, stepOutOfLine, takeCometExit, takeWheelExitCar, takeZoomExit, unmountChairRider, unmountCometRider, unmountWheelRider, wheelExitSpot, wheelPadSeat, wheelSeatIndex, zoomExitSpot, zoomRideOn, chairExitSpot, type CafeSeat, type TrafficCar } from "./city";
 import { itemsForStall, shopBlurb } from "./shops";
 import { describe, makeOrder, offerText, payout, type Order } from "./jobs";
 import type { DriveInput, HudState, JobKind } from "./types";
@@ -435,8 +435,30 @@ export class DeliveryGame {
   }
 
   toggleSeat() {
+    if (this.leaveLine(1)) return;
     if (this.onFoot) this.getInCar();
     else this.getOut();
+  }
+
+  leaveLine(who: 1 | 2) {
+    const spot = stepOutOfLine(who);
+    if (!spot) return false;
+    if (who === 1) {
+      this.walkerX = spot.x;
+      this.walkerZ = spot.z;
+      this.walkerHeading = spot.heading;
+      this.syncWalker(0);
+      this.banner = "You step out of the line.";
+      this.bannerTime = 1.6;
+    } else {
+      this.buddyX = spot.x;
+      this.buddyZ = spot.z;
+      this.buddyHeading = spot.heading;
+      this.syncBuddy(0);
+      this.banner2 = "You step out of the line.";
+      this.bannerTime2 = 1.6;
+    }
+    return true;
   }
 
   returnToCar() {
@@ -464,7 +486,12 @@ export class DeliveryGame {
   }
 
   buddyGetOut() {
-    if (!this.twoPlayer || this.buddyOnFoot || Math.abs(this.buddy.speed) > 3) return;
+    if (!this.twoPlayer) return;
+    if (this.buddyOnFoot) {
+      this.leaveLine(2);
+      return;
+    }
+    if (Math.abs(this.buddy.speed) > 3) return;
     this.buddyFloor = 0;
     const heading = this.buddy.heading;
     const sides = [
@@ -875,6 +902,12 @@ export class DeliveryGame {
       if (this.twoPlayer) this.snapParkGate(2, gate2.x, gate2.z);
       this.snapFoodLine(1);
       if (this.twoPlayer) this.snapFoodLine(2);
+      this.snapWheelLine(1);
+      if (this.twoPlayer) this.snapWheelLine(2);
+      this.snapZoomLine(1);
+      if (this.twoPlayer) this.snapZoomLine(2);
+      this.snapCometLine(1);
+      if (this.twoPlayer) this.snapCometLine(2);
       const speed1 = this.hold1 || this.onFoot ? 0 : Math.abs(this.vehicle.speed);
       const speed2 = !this.twoPlayer || this.hold2 || this.buddyOnFoot ? 0 : Math.abs(this.buddy.speed);
       this.sounds.setSpeed(Math.max(speed1, speed2));
@@ -914,6 +947,13 @@ export class DeliveryGame {
         });
       }
       stepFair(dt, nearFair, blockFair);
+      if (this.sitting?.venue === "fair-wheel" || this.sitting?.venue === "fair-zoom" || this.sitting?.venue === "fair-coaster" || this.sitting?.venue === "fair-chair") {
+        this.walkerX = this.sitting.x;
+        this.walkerZ = this.sitting.z;
+      }
+      this.stepOffWheel();
+      this.stepOffZoom();
+      this.stepOffComet();
       this.updateOrder(dt);
       if (this.twoPlayer) this.updateBuddyOrder(dt);
       if (!this.onFoot && Math.abs(this.vehicle.speed) > 1.5) {
@@ -1681,6 +1721,7 @@ export class DeliveryGame {
       canSit: this.nearbySeat() !== null,
       sitting: this.sitting !== null,
       canGetOut: !this.onFoot && Math.abs(this.vehicle.speed) < 3,
+      canLeaveLine: this.onFoot && playerInLine(1),
       canGetInCar: this.onFoot && Math.hypot(this.walkerX - this.vehicle.x, this.walkerZ - this.vehicle.z) < 4.2,
       canReturnToCar: this.onFoot,
       garageOpen: atCounter,
@@ -2078,15 +2119,158 @@ export class DeliveryGame {
       this.walkerZ = stop.z;
       this.walkerHeading = 0;
       this.syncWalker(0);
-      this.banner = stop.note;
-      this.bannerTime = 2.6;
+      if (stop.note) {
+        this.banner = stop.note;
+        this.bannerTime = 2.6;
+      }
     } else {
       this.buddyX = stop.x;
       this.buddyZ = stop.z;
       this.buddyHeading = 0;
       this.syncBuddy(0);
-      this.banner2 = stop.note;
-      this.bannerTime2 = 2.6;
+      if (stop.note) {
+        this.banner2 = stop.note;
+        this.bannerTime2 = 2.6;
+      }
+    }
+  }
+
+  private stepOffWheel() {
+    const car = takeWheelExitCar();
+    if (car < 0 || this.sitting?.venue !== "fair-wheel" || wheelSeatIndex(this.sitting) !== car) return;
+    unmountWheelRider(this.walker);
+    this.clearSeat();
+    this.sitWait = 1.2;
+    const exit = wheelExitSpot();
+    this.walkerX = exit.x;
+    this.walkerZ = exit.z;
+    this.walkerHeading = exit.heading;
+    this.syncWalker(0);
+    this.banner = "The ride is over. You step off at the blue box.";
+    this.bannerTime = 2.6;
+  }
+
+  private stepOffZoom() {
+    if (!takeZoomExit() || this.sitting?.venue !== "fair-zoom") return;
+    unmountCometRider(this.walker);
+    this.clearSeat();
+    this.sitWait = 1.2;
+    const exit = zoomExitSpot();
+    this.walkerX = exit.x;
+    this.walkerZ = exit.z;
+    this.walkerHeading = exit.heading;
+    this.syncWalker(0);
+    this.banner = "The ride is over. You step off at the blue box.";
+    this.bannerTime = 2.6;
+  }
+
+  private stepOffComet() {
+    if (!takeCometExit() || this.sitting?.venue !== "fair-coaster") return;
+    unmountCometRider(this.walker);
+    this.clearSeat();
+    this.sitWait = 1.2;
+    const exit = cometExitSpot();
+    this.walkerX = exit.x;
+    this.walkerZ = exit.z;
+    this.walkerHeading = exit.heading;
+    this.syncWalker(0);
+    this.banner = "The ride is over. You step off at the blue box.";
+    this.bannerTime = 2.6;
+  }
+
+  private snapCometLine(who: 1 | 2) {
+    const foot = who === 1 ? this.onFoot : this.buddyOnFoot;
+    const sitting = who === 1 && !!this.sitting;
+    const x = who === 1 ? this.walkerX : this.buddyX;
+    const z = who === 1 ? this.walkerZ : this.buddyZ;
+    const stop = approachCometLine(who, x, z, foot && !sitting);
+    if (!stop) return;
+    if (who === 1) {
+      this.walkerX = stop.x;
+      this.walkerZ = stop.z;
+      this.walkerHeading = 0;
+      this.syncWalker(0);
+      if (stop.note) {
+        this.banner = stop.note;
+        this.bannerTime = 2.2;
+      }
+      if (stop.board) {
+        const seat = claimPlayerCometSeat(1);
+        if (seat) this.sitOn(seat);
+      }
+    } else {
+      this.buddyX = stop.x;
+      this.buddyZ = stop.z;
+      this.buddyHeading = 0;
+      this.syncBuddy(0);
+      if (stop.note) {
+        this.banner2 = stop.note;
+        this.bannerTime2 = 2.2;
+      }
+    }
+  }
+
+  private snapZoomLine(who: 1 | 2) {
+    const foot = who === 1 ? this.onFoot : this.buddyOnFoot;
+    const sitting = who === 1 && !!this.sitting;
+    const x = who === 1 ? this.walkerX : this.buddyX;
+    const z = who === 1 ? this.walkerZ : this.buddyZ;
+    const stop = approachZoomLine(who, x, z, foot && !sitting);
+    if (!stop) return;
+    if (who === 1) {
+      this.walkerX = stop.x;
+      this.walkerZ = stop.z;
+      this.walkerHeading = 0;
+      this.syncWalker(0);
+      if (stop.note) {
+        this.banner = stop.note;
+        this.bannerTime = 2.2;
+      }
+      if (stop.board) {
+        const seat = claimPlayerZoomSeat(1);
+        if (seat) this.sitOn(seat);
+      }
+    } else {
+      this.buddyX = stop.x;
+      this.buddyZ = stop.z;
+      this.buddyHeading = 0;
+      this.syncBuddy(0);
+      if (stop.note) {
+        this.banner2 = stop.note;
+        this.bannerTime2 = 2.2;
+      }
+    }
+  }
+
+  private snapWheelLine(who: 1 | 2) {
+    const foot = who === 1 ? this.onFoot : this.buddyOnFoot;
+    const sitting = who === 1 && !!this.sitting;
+    const x = who === 1 ? this.walkerX : this.buddyX;
+    const z = who === 1 ? this.walkerZ : this.buddyZ;
+    const stop = approachWheelLine(who, x, z, foot && !sitting);
+    if (!stop) return;
+    if (who === 1) {
+      this.walkerX = stop.x;
+      this.walkerZ = stop.z;
+      this.walkerHeading = 0;
+      this.syncWalker(0);
+      if (stop.note) {
+        this.banner = stop.note;
+        this.bannerTime = 2.2;
+      }
+      if (stop.board) {
+        const seat = claimPlayerWheelSeat(1);
+        if (seat) this.sitOn(seat);
+      }
+    } else {
+      this.buddyX = stop.x;
+      this.buddyZ = stop.z;
+      this.buddyHeading = 0;
+      this.syncBuddy(0);
+      if (stop.note) {
+        this.banner2 = stop.note;
+        this.bannerTime2 = 2.2;
+      }
     }
   }
 
@@ -2322,11 +2506,18 @@ export class DeliveryGame {
     this.walkerHeading = seat.heading;
     this.walkerFloor = seat.floor;
     poseSitting(this.walker, true);
+    if (seat.venue === "fair-wheel") mountWheelRider(seat, this.walker);
+    if (seat.venue === "fair-zoom" || seat.venue === "fair-coaster") mountCometRider(seat, this.walker);
+    if (seat.venue === "fair-chair") mountChairRider(seat, this.walker);
     const ride =
       seat.venue === "fair-wheel"
-        ? "You get on the Ferris wheel. Stand up when it brings you back down."
-        : seat.venue === "fair-coaster" || seat.venue === "fair-zoom"
-          ? "You buckle in. The coaster takes off!"
+        ? "You get on the Ferris wheel. Step off at the exit on the other side."
+        : seat.venue === "fair-zoom"
+          ? "You hop into a Spinning Tornado car. The worker will start the ride."
+          : seat.venue === "fair-coaster"
+            ? "You sit on top of the comet car. The worker will start the ride."
+          : seat.venue === "fair-chair"
+            ? "You sit in a spinning chair. Hold on!"
           : seat.venue === "fair-spin"
             ? "You hop in the cup and it starts to spin!"
             : seat.venue === "fair-play"
@@ -2341,13 +2532,31 @@ export class DeliveryGame {
   private standUp() {
     if (!this.sitting) return;
     const seat = this.sitting;
-    if ((seat.y ?? 0) > 2.8) {
+    if ((seat.venue === "fair-zoom" && zoomRideOn()) || (seat.venue === "fair-coaster" && cometRideOn())) {
+      this.banner = "Wait until the worker stops the ride.";
+      this.bannerTime = 1.6;
+      return;
+    }
+    if (seat.venue !== "fair-chair" && (seat.y ?? 0) > 2.8) {
       this.banner = "Wait until the ride brings you down.";
       this.bannerTime = 1.6;
       return;
     }
+    if (seat.venue === "fair-wheel") unmountWheelRider(this.walker);
+    if (seat.venue === "fair-zoom" || seat.venue === "fair-coaster") unmountCometRider(this.walker);
+    if (seat.venue === "fair-chair") unmountChairRider(this.walker);
     this.clearSeat();
     this.sitWait = 0.8;
+    if (seat.venue === "fair-wheel" || seat.venue === "fair-zoom" || seat.venue === "fair-coaster" || seat.venue === "fair-chair") {
+      const exit = seat.venue === "fair-chair" ? chairExitSpot() : seat.venue === "fair-coaster" ? cometExitSpot() : seat.venue === "fair-zoom" ? zoomExitSpot() : wheelExitSpot();
+      this.walkerX = exit.x;
+      this.walkerZ = exit.z;
+      this.walkerHeading = exit.heading;
+      this.syncWalker(0);
+      this.banner = "You step off at the exit.";
+      this.bannerTime = 1.6;
+      return;
+    }
     const options = [
       [Math.sin(seat.heading), Math.cos(seat.heading)],
       [-Math.sin(seat.heading), -Math.cos(seat.heading)],
@@ -2361,12 +2570,14 @@ export class DeliveryGame {
         if (!this.blocked(x, z)) {
           this.walkerX = x;
           this.walkerZ = z;
+          this.syncWalker(0);
           this.banner = "You stand up.";
           this.bannerTime = 1.2;
           return;
         }
       }
     }
+    this.syncWalker(0);
     this.banner = "You stand up.";
     this.bannerTime = 1.2;
   }
@@ -2382,7 +2593,11 @@ export class DeliveryGame {
   }
 
   getOut() {
-    if (this.onFoot || Math.abs(this.vehicle.speed) > 3) return;
+    if (this.onFoot) {
+      this.leaveLine(1);
+      return;
+    }
+    if (Math.abs(this.vehicle.speed) > 3) return;
     this.walkerFloor = 0;
     const heading = this.vehicle.heading;
     const sides = [
@@ -2429,8 +2644,8 @@ export class DeliveryGame {
   private stepBuddyWalker(dt: number) {
     const steer = (this.input2.left ? 1 : 0) - (this.input2.right ? 1 : 0);
     let speed = 0;
-    if (this.input2.gas && !this.input2.brake) speed = 6.2;
-    else if (this.input2.brake && !this.input2.gas) speed = -3.5;
+    if (this.input2.gas && !this.input2.brake) speed = 10;
+    else if (this.input2.brake && !this.input2.gas) speed = -5.6;
     if (Math.abs(speed) > 0.1) this.buddyHeading += steer * 2.5 * dt * Math.sign(speed);
     else this.buddyHeading += steer * 2.2 * dt;
     this.buddyX += Math.sin(this.buddyHeading) * speed * dt;
@@ -2482,8 +2697,8 @@ export class DeliveryGame {
     }
     const steer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
     let speed = 0;
-    if (this.input.gas && !this.input.brake) speed = 6.2;
-    else if (this.input.brake && !this.input.gas) speed = -3.5;
+    if (this.input.gas && !this.input.brake) speed = 10;
+    else if (this.input.brake && !this.input.gas) speed = -5.6;
     if (Math.abs(speed) > 0.1) this.walkerHeading += steer * 2.5 * dt * Math.sign(speed);
     else this.walkerHeading += steer * 2.2 * dt;
     this.walkerX += Math.sin(this.walkerHeading) * speed * dt;
@@ -2516,6 +2731,9 @@ export class DeliveryGame {
         (seat) =>
           seat.venue !== "your-house" &&
           seat.venue !== "house-2" &&
+          seat.venue !== "fair-wheel" &&
+          seat.venue !== "fair-zoom" &&
+          seat.venue !== "fair-coaster" &&
           seat.free &&
           seat.floor === this.walkerFloor &&
           (seat.y === undefined || Math.abs(seat.y - this.walkerFloor * FLOOR_H) <= 2.6) &&
@@ -2523,12 +2741,34 @@ export class DeliveryGame {
       );
       if (chair) this.sitOn(chair);
     }
+    if (this.sitWait <= 0) {
+      const boarding = wheelPadSeat(this.walkerX, this.walkerZ);
+      if (boarding === "ride") {
+        if (this.banner !== "The wheel is turning. Wait for a car to stop.") {
+          this.banner = "The wheel is turning. Wait for a car to stop.";
+          this.bannerTime = 2.2;
+        }
+      } else if (boarding === "moving") {
+        if (this.banner !== "The next car is coming down.") {
+          this.banner = "The next car is coming down.";
+          this.bannerTime = 1.8;
+        }
+      } else if (boarding === "yours") {
+        if (this.banner !== "Your car is coming down.") {
+          this.banner = "Your car is coming down.";
+          this.bannerTime = 1.8;
+        }
+      } else if (boarding) {
+        this.sitOn(boarding);
+      }
+    }
     this.syncWalker(Math.abs(speed));
     const here = this.insideRoom(this.walkerX, this.walkerZ);
     for (const room of this.city.rooms) room.roof.visible = room !== here;
   }
 
   private syncWalker(speed: number) {
+    if (this.sitting?.venue === "fair-wheel" || this.sitting?.venue === "fair-zoom" || this.sitting?.venue === "fair-coaster" || this.sitting?.venue === "fair-chair") return;
     const bob = Math.abs(Math.sin(this.time * 10)) * (speed > 0.2 ? 0.06 : 0);
     const lift = this.sitting?.lift ?? 0;
     const feet = this.sitting?.y ?? this.walkerFloor * FLOOR_H + lift;
