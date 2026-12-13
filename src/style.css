@@ -221,6 +221,25 @@ h1 {
   font-weight: 800;
 }
 
+#continue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: min(980px, 100%);
+  margin: 16px auto 0;
+  background: #b6f27c;
+  font-size: 28px;
+  text-align: left;
+}
+
+#continue[hidden] { display: none !important; }
+
+#continue span {
+  font-size: 16px;
+  font-weight: 800;
+}
+
 .jobs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

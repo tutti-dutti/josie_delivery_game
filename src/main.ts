@@ -1,7 +1,8 @@
 import "./style.css";
 import { DeliveryGame } from "./game/Game";
 import { GOGO, gogo } from "./game/money";
-import type { DriveInput, HudState, JobKind } from "./game/types";
+import { describePlay, parseSavedPlay } from "./game/save";
+import type { DriveInput, HudState, JobKind, SavedPlay } from "./game/types";
 
 const MONEY_KEY = "delivery-money";
 const TRIPS_KEY = "delivery-trips";
@@ -11,6 +12,7 @@ const CARS_KEY = "delivery-cars";
 const DRIVE_KEY = "delivery-drive";
 const LOOK_KEY = "delivery-look";
 const BAG_KEY = "delivery-bag";
+const PLAY_KEY = "delivery-play";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("Missing #app");
@@ -23,6 +25,10 @@ app.innerHTML = `
       <p class="credit">Made by Josie Nguyen</p>
       <p class="lede">Pick a mode and earn GoGoBucks.</p>
       <p class="wallet" id="wallet"></p>
+      <button id="continue" class="big resume" type="button" hidden>
+        Continue
+        <span id="continue-copy"></span>
+      </button>
       <div class="jobs">
         <button class="job cab" type="button" data-job="cab">
           <span class="job-name">GoGo Cab</span>
@@ -227,6 +233,8 @@ const fullMap = mustGet<HTMLCanvasElement>("#map-full");
 const fullMap2 = mustGet<HTMLCanvasElement>("#map-full-2");
 const mapLabel = mustGet<HTMLElement>("#map-label");
 const wallet = mustGet<HTMLElement>("#wallet");
+const continueBtn = mustGet<HTMLButtonElement>("#continue");
+const continueCopy = mustGet<HTMLElement>("#continue-copy");
 const moneyEl = mustGet<HTMLElement>("#money");
 const money2El = mustGet<HTMLElement>("#money2");
 const mode2El = mustGet<HTMLElement>("#mode2");
@@ -559,6 +567,21 @@ function renderBag(state: HudState) {
   );
 }
 
+function readPlay() {
+  return parseSavedPlay(readText(PLAY_KEY));
+}
+
+function remember() {
+  if (!game) return;
+  writeText(PLAY_KEY, JSON.stringify(game.capture()));
+}
+
+function paintContinue() {
+  const saved = readPlay();
+  continueBtn.hidden = !saved;
+  if (saved) continueCopy.textContent = describePlay(saved);
+}
+
 function readLook() {
   const [color, extras, hair] = readText(LOOK_KEY).split("|");
   const shirt = Number(color);
@@ -570,7 +593,7 @@ function readLook() {
   };
 }
 
-function start(kind: JobKind) {
+function start(kind: JobKind, resume: SavedPlay | null = null) {
   game?.dispose();
   shownMoney = readCount(MONEY_KEY);
   shownMoney2 = readCount(MONEY2_KEY);
@@ -617,8 +640,10 @@ function start(kind: JobKind) {
       writeCount(TRIPS2_KEY, trips);
     },
     players === 2 ? map2 : null,
+    resume,
   );
   game.setMuted(muted);
+  remember();
 }
 
 function sizeFullMap(canvas: HTMLCanvasElement, half: boolean) {
@@ -662,6 +687,7 @@ function closeMap(who?: 1 | 2) {
 }
 
 function backToMenu() {
+  remember();
   closeMap();
   keys.clear();
   held.gas = held.brake = held.left = held.right = false;
@@ -672,6 +698,7 @@ function backToMenu() {
   view.hidden = true;
   menu.hidden = false;
   paintWallet();
+  paintContinue();
 }
 
 const DRIVE_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
@@ -787,34 +814,38 @@ mustGet<HTMLButtonElement>("#p2-back").addEventListener("click", () => {
   if (players === 2) game?.buddyReturn();
 });
 
+function setPlayers(count: 1 | 2) {
+  players = count;
+  paintWallet();
+  for (const pick of document.querySelectorAll<HTMLButtonElement>(".pick")) {
+    pick.classList.toggle("on", pick.dataset.players === String(count));
+  }
+  const tips = mustGet<HTMLElement>("#tips");
+  tips.replaceChildren(
+    ...(players === 2
+      ? [
+          ["Player 1", "W A S D · Q honk · U accept · T orders · M menu · H house · G out · I in · B car"],
+          ["Player 2", "mouse buttons on the right"],
+        ]
+      : [
+          ["Drive", "W A S D or the arrow keys"],
+          ["Q", "honk"],
+          ["U", "accept the order"],
+          ["T", "turn orders off or on"],
+        ]
+    ).map(([name, copy]) => {
+      const item = document.createElement("li");
+      const strong = document.createElement("b");
+      strong.textContent = name;
+      item.append(strong, ` ${copy}`);
+      return item;
+    }),
+  );
+}
+
 for (const button of document.querySelectorAll<HTMLButtonElement>(".pick")) {
   button.addEventListener("click", () => {
-    players = button.dataset.players === "2" ? 2 : 1;
-    paintWallet();
-    for (const pick of document.querySelectorAll<HTMLButtonElement>(".pick")) {
-      pick.classList.toggle("on", pick === button);
-    }
-    const tips = mustGet<HTMLElement>("#tips");
-    tips.replaceChildren(
-      ...(players === 2
-        ? [
-            ["Player 1", "W A S D · Q honk · U accept · T orders · M menu · H house · G out · I in · B car"],
-            ["Player 2", "mouse buttons on the right"],
-          ]
-        : [
-            ["Drive", "W A S D or the arrow keys"],
-            ["Q", "honk"],
-            ["U", "accept the order"],
-            ["T", "turn orders off or on"],
-          ]
-      ).map(([name, copy]) => {
-        const item = document.createElement("li");
-        const strong = document.createElement("b");
-        strong.textContent = name;
-        item.append(strong, ` ${copy}`);
-        return item;
-      }),
-    );
+    setPlayers(button.dataset.players === "2" ? 2 : 1);
   });
 }
 
@@ -852,7 +883,7 @@ window.addEventListener("resize", () => {
 const TUTORIAL = [
   {
     title: "Get paid",
-    body: "Pick Cab, Box, or Eats. Deliver the order and earn GoGoBucks.",
+    body: "Pick Cab, Box, or Eats. Deliver the order and earn GoGoBucks. Press Continue to pick up where you left off.",
   },
   {
     title: "Drive",
@@ -927,4 +958,17 @@ tutorialNext.addEventListener("click", () => {
   showTutorialStep();
 });
 
+continueBtn.addEventListener("click", () => {
+  const saved = readPlay();
+  if (!saved) return;
+  setPlayers(saved.players);
+  start(saved.kind, saved);
+});
+window.addEventListener("pagehide", remember);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") remember();
+});
+window.setInterval(remember, 1500);
+
 paintWallet();
+paintContinue();

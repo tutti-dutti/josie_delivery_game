@@ -84,3 +84,57 @@ export const MODE_LABEL: Record<JobKind, string> = {
   box: "GoGo Box",
   eats: "GoGo Eats",
 };
+
+export type SavedOrder = {
+  customer: string;
+  food: string | null;
+  pickupId: string;
+  dropoffId: string;
+  pickupName: string;
+  dropoffName: string;
+  meters: number;
+  pay: number;
+  phase: "offer" | "to-pickup" | "to-dropoff";
+  timeLeft: number;
+  timeMax: number;
+  tripBumps: number;
+  cold: boolean;
+  vip: boolean;
+  starBonus: number;
+};
+
+export type SavedSeat = {
+  venue: string;
+  x: number;
+  z: number;
+  floor: number;
+};
+
+export type SavedPlay = {
+  v: 1;
+  kind: JobKind;
+  players: 1 | 2;
+  ordersOff: boolean;
+  ordersOff2: boolean;
+  fairTicket: boolean;
+  fairTicket2: boolean;
+  onFoot: boolean;
+  walkerX: number;
+  walkerZ: number;
+  walkerHeading: number;
+  walkerFloor: number;
+  carX: number;
+  carZ: number;
+  carHeading: number;
+  buddyOnFoot: boolean;
+  buddyX: number;
+  buddyZ: number;
+  buddyHeading: number;
+  buddyFloor: number;
+  buddyCarX: number;
+  buddyCarZ: number;
+  buddyCarHeading: number;
+  seat: SavedSeat | null;
+  order: SavedOrder | null;
+  order2: SavedOrder | null;
+};
