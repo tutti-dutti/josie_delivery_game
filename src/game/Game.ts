@@ -3,7 +3,7 @@ import { Sounds } from "./audio";
 import { approachCometLine, approachFoodLine, approachWheelLine, approachZoomLine, atFoodTurn, buildCity, claimPlayerCometSeat, claimPlayerWheelSeat, claimPlayerZoomSeat, cometExitSpot, cometRideOn, dressWalker, fairPressMeshes, fairStalls, FLOOR_H, lightSaysStop, makePerson, mountWheelRider, paintPoliceLights, paintSignals, mountCometRider, mountChairRider, passParkGate, playerInLine, poseSitting, pressFairItem, ranRedLight, setHair, stepFair, stepOutOfLine, takeCometExit, takeWheelExitCar, takeZoomExit, unmountChairRider, unmountCometRider, unmountWheelRider, wheelExitSpot, wheelPadSeat, wheelSeatIndex, zoomExitSpot, zoomRideOn, chairExitSpot, type CafeSeat, type TrafficCar } from "./city";
 import { itemsForStall, shopBlurb } from "./shops";
 import { describe, makeOrder, offerText, payout, type Order } from "./jobs";
-import type { DriveInput, HudState, JobKind } from "./types";
+import type { DriveInput, HudState, JobKind, SavedOrder, SavedPlay, SavedSeat } from "./types";
 import { MODE_LABEL } from "./types";
 import { gogo } from "./money";
 import { createVehicle, GARAGE_CARS, placeVehicle, stepVehicle, tuneVehicle, type Vehicle } from "./vehicle";
@@ -120,6 +120,7 @@ export class DeliveryGame {
   }[] = [];
   private mallNoted = false;
   private leftTheStart = false;
+  private resumeGrace = 0;
   private readonly walker: THREE.Group;
   private readonly look = new THREE.Vector3();
   private readonly desired = new THREE.Vector3();
@@ -173,6 +174,7 @@ export class DeliveryGame {
     trips2 = 0,
     onWallet2: (money: number, trips: number) => void = () => undefined,
     map2: HTMLCanvasElement | null = null,
+    resume: SavedPlay | null = null,
   ) {
     this.kind = kind;
     this.input = input;
@@ -312,6 +314,7 @@ export class DeliveryGame {
     window.addEventListener("resize", this.resize);
     window.visualViewport?.addEventListener("resize", this.resize);
     window.addEventListener("orientationchange", this.resize);
+    if (resume?.kind === this.kind) this.applySaved(resume);
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -806,6 +809,39 @@ export class DeliveryGame {
     this.bannerTime2 = 2.2;
   }
 
+  capture(): SavedPlay {
+    return {
+      v: 1,
+      kind: this.kind,
+      players: this.twoPlayer ? 2 : 1,
+      ordersOff: this.ordersOff,
+      ordersOff2: this.ordersOff2,
+      fairTicket: this.fairTicket,
+      fairTicket2: this.fairTicket2,
+      onFoot: this.onFoot || this.sitting !== null,
+      walkerX: this.walkerX,
+      walkerZ: this.walkerZ,
+      walkerHeading: this.walkerHeading,
+      walkerFloor: this.walkerFloor,
+      carX: this.vehicle.x,
+      carZ: this.vehicle.z,
+      carHeading: this.vehicle.heading,
+      buddyOnFoot: this.buddyOnFoot,
+      buddyX: this.buddyX,
+      buddyZ: this.buddyZ,
+      buddyHeading: this.buddyHeading,
+      buddyFloor: this.buddyFloor,
+      buddyCarX: this.buddy.x,
+      buddyCarZ: this.buddy.z,
+      buddyCarHeading: this.buddy.heading,
+      seat: this.sitting
+        ? { venue: this.sitting.venue, x: this.sitting.x, z: this.sitting.z, floor: this.sitting.floor }
+        : null,
+      order: this.packOrder(this.order),
+      order2: this.twoPlayer ? this.packOrder(this.order2) : null,
+    };
+  }
+
   dispose() {
     if (this.stopped) return;
     this.stopped = true;
@@ -842,6 +878,7 @@ export class DeliveryGame {
     this.time += dt;
     this.bannerTime = Math.max(0, this.bannerTime - dt);
     this.bannerTime2 = Math.max(0, this.bannerTime2 - dt);
+    this.resumeGrace = Math.max(0, this.resumeGrace - dt);
     for (const cloud of this.city.clouds) {
       cloud.position.x += dt * 1.6;
       if (cloud.position.x > 140) cloud.position.x = -140;
@@ -1019,6 +1056,14 @@ export class DeliveryGame {
       return;
     }
 
+    if (this.resumeGrace > 0 && (order.phase === "to-pickup" || order.phase === "to-dropoff")) {
+      if (this.kind === "eats" && order.phase === "to-dropoff") {
+        order.timeLeft -= dt;
+        if (order.timeLeft <= 0) order.cold = true;
+      }
+      return;
+    }
+
     if (this.kind === "eats" && order.phase === "to-dropoff") {
       order.timeLeft -= dt;
       if (order.timeLeft <= 0) order.cold = true;
@@ -1124,6 +1169,13 @@ export class DeliveryGame {
       if (order.celebrate <= 0) {
         this.waitLeft2 = 11;
         order.phase = "waiting";
+      }
+      return;
+    }
+    if (this.resumeGrace > 0 && (order.phase === "to-pickup" || order.phase === "to-dropoff")) {
+      if (this.kind === "eats" && order.phase === "to-dropoff") {
+        order.timeLeft -= dt;
+        if (order.timeLeft <= 0) order.cold = true;
       }
       return;
     }
@@ -2422,6 +2474,139 @@ export class DeliveryGame {
     this.garageNoted = true;
     this.banner = "You can buy a new car! Follow the blue line to the garage.";
     this.bannerTime = 3.2;
+  }
+
+  private packOrder(order: Order): SavedOrder | null {
+    if (order.phase !== "offer" && order.phase !== "to-pickup" && order.phase !== "to-dropoff") return null;
+    return {
+      customer: order.customer,
+      food: order.food,
+      pickupId: order.pickup.id,
+      dropoffId: order.dropoff.id,
+      pickupName: order.pickup.name,
+      dropoffName: order.dropoff.name,
+      meters: order.meters,
+      pay: order.pay,
+      phase: order.phase,
+      timeLeft: order.timeLeft,
+      timeMax: order.timeMax,
+      tripBumps: order.tripBumps,
+      cold: order.cold,
+      vip: order.vip,
+      starBonus: order.starBonus,
+    };
+  }
+
+  private unpackOrder(saved: SavedOrder): Order | null {
+    const pickup = this.city.spots.find((spot) => spot.id === saved.pickupId);
+    const dropoff = this.city.spots.find((spot) => spot.id === saved.dropoffId);
+    if (!pickup || !dropoff) return null;
+    return {
+      customer: saved.customer,
+      food: saved.food,
+      pickup,
+      dropoff,
+      meters: saved.meters,
+      pay: saved.pay,
+      phase: saved.phase,
+      timeLeft: saved.timeLeft,
+      timeMax: Math.max(1, saved.timeMax),
+      celebrate: 0,
+      tripBumps: saved.tripBumps,
+      cold: saved.cold,
+      vip: saved.vip,
+      starBonus: saved.starBonus,
+    };
+  }
+
+  private parkAt(vehicle: Vehicle, x: number, z: number, heading: number) {
+    placeVehicle(vehicle, x, z);
+    vehicle.heading = heading;
+    vehicle.root.rotation.y = heading;
+  }
+
+  private rideExit(venue: string) {
+    if (venue === "fair-wheel") return wheelExitSpot();
+    if (venue === "fair-zoom") return zoomExitSpot();
+    if (venue === "fair-coaster") return cometExitSpot();
+    if (venue === "fair-chair") return chairExitSpot();
+    return null;
+  }
+
+  private matchingSeat(saved: SavedSeat) {
+    let best: CafeSeat | null = null;
+    let bestDist = 2.4;
+    for (const seat of this.city.seats) {
+      if (!seat.free || seat.venue !== saved.venue || seat.floor !== saved.floor) continue;
+      const dist = Math.hypot(seat.x - saved.x, seat.z - saved.z);
+      if (dist < bestDist) {
+        best = seat;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  private applySaved(saved: SavedPlay) {
+    this.ordersOff = saved.ordersOff;
+    this.ordersOff2 = saved.ordersOff2;
+    this.fairTicket = saved.fairTicket;
+    this.fairTicket2 = saved.fairTicket2;
+    this.parkAt(this.vehicle, saved.carX, saved.carZ, saved.carHeading);
+    this.onFoot = saved.onFoot;
+    this.walkerX = saved.walkerX;
+    this.walkerZ = saved.walkerZ;
+    this.walkerHeading = saved.walkerHeading;
+    this.walkerFloor = saved.walkerFloor;
+    const exit = saved.seat ? this.rideExit(saved.seat.venue) : null;
+    if (exit) {
+      this.onFoot = true;
+      this.walkerX = exit.x;
+      this.walkerZ = exit.z;
+      this.walkerHeading = exit.heading;
+      this.walkerFloor = 0;
+    }
+    this.walker.visible = this.onFoot;
+    if (this.twoPlayer) {
+      this.parkAt(this.buddy, saved.buddyCarX, saved.buddyCarZ, saved.buddyCarHeading);
+      this.buddyOnFoot = saved.buddyOnFoot;
+      this.buddyX = saved.buddyX;
+      this.buddyZ = saved.buddyZ;
+      this.buddyHeading = saved.buddyHeading;
+      this.buddyFloor = saved.buddyFloor;
+      this.buddyWalker.visible = this.buddyOnFoot;
+      if (this.buddyOnFoot) this.syncBuddy(0);
+    }
+    const order = saved.order ? this.unpackOrder(saved.order) : null;
+    if (order) {
+      this.order = order;
+      this.lastSpots = [order.pickup.id, order.dropoff.id];
+    }
+    const order2 = saved.order2 ? this.unpackOrder(saved.order2) : null;
+    if (order2) {
+      this.order2 = order2;
+      this.lastSpots2 = [order2.pickup.id, order2.dropoff.id];
+    }
+    if (saved.seat && !exit) {
+      const found = this.matchingSeat(saved.seat);
+      if (found) {
+        this.onFoot = true;
+        this.walker.visible = true;
+        this.sitOn(found);
+      }
+    }
+    if (this.onFoot) {
+      this.syncWalker(0);
+      this.refreshRoofs();
+    } else this.showRoofs();
+    this.leftTheStart = true;
+    this.resumeGrace = 1.6;
+    this.banner = exit ? "The ride is over. You are at the exit." : "You are back where you left off.";
+    this.bannerTime = 2.8;
+    if (this.twoPlayer) {
+      this.banner2 = "Player 2 is back too.";
+      this.bannerTime2 = 2.8;
+    }
   }
 
   private approachPoint(id: string, fallback: { x: number; z: number }) {
